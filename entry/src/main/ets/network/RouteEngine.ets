@@ -153,7 +153,7 @@ export class RouteEngine {
    * 不会在没有会话的情况下改路线 —— 换网事件常常伴随抖动，
    * 这时候把人踢到一条没登录的路上只会制造「莫名掉线」。
    */
-  static async onNetworkChanged(): Promise<void> {
+  private static async onNetworkChanged(generation: number): Promise<void> {
     CampusProbe.invalidate();
     // 断网启动时 onNetworkChanged 也会被 netLost 触发：那时不探测、不补登，
     // 更不能在无网的 CAS 上留下失败冷却，拖慢真正联网后的恢复。
@@ -164,19 +164,29 @@ export class RouteEngine {
       return;
     }
     if (justBack) {
-      // 断网期间打开过的页面已经停在 ERROR 状态；发一次全局信号让它们各自重试，
-      // 否则用户只能手动逐页点「重新加载」。
+      /**
+       * 先恢复再广播：旧实现在补登之前就写 networkBackTick，错误页自动重试时
+       * 当前路线的会话往往还没回来，于是「联网了仍然全部加载失败」。
+       * force=true 跳过冷却；主动退出/无保存凭据时门卫会直接返回 false。
+       */
+      const currentAtRecovery: ConnectionMode = TokenStore.getConnectionMode();
+      const recovered: boolean = await SessionGuard.ensure(currentAtRecovery, true);
+      if (generation !== RouteEngine.changeGeneration) {
+        return;
+      }
+      Logger.info('网络恢复，路线 ' + currentAtRecovery +
+        (recovered ? ' 会话已就绪' : ' 仍需要用户重新登录'));
       AppStorage.setOrCreate<number>(NETWORK_BACK_TICK_KEY, Date.now());
       Logger.info('网络已恢复，通知错误页自动重试');
     }
     if (TokenStore.getRoutePolicy() !== RoutePolicy.AUTO) {
-      // 显式路线下没有自动选路可做，但断网启动时被打断的静默补登仍要补一次
-      if (justBack) {
-        void SessionGuard.ensure(TokenStore.getConnectionMode(), true);
-      }
       return;
     }
     const state: NetworkState = await CampusProbe.probe();
+    if (generation !== RouteEngine.changeGeneration) {
+      // 探测期间又来了一次换网事件：旧结论不能覆盖新的路线判断
+      return;
+    }
     const target: ConnectionMode = RouteEngine.targetFor(state);
     const current: ConnectionMode = TokenStore.getConnectionMode();
     if (target === current) {
@@ -193,9 +203,10 @@ export class RouteEngine {
       return;
     }
     // 目标路线没有会话：后台静默补一次，成功才切。
-    // 换网/联网恢复是「条件真的变了」，跳过补登冷却（断网启动时的那次失败
-    // 不该拖住联网后的第一次恢复）；节流仍由读请求失败路径保留。
     const recovered: boolean = await SessionGuard.ensure(target, true);
+    if (generation !== RouteEngine.changeGeneration) {
+      return;
+    }
     if (recovered) {
       RouteEngine.pin(target);
       Logger.info('网络变化后已切到 ' + target + '（静默补登成功）');
@@ -212,13 +223,47 @@ export class RouteEngine {
     if (RouteEngine.changeTimer >= 0) {
       clearTimeout(RouteEngine.changeTimer);
     }
+    // 事件一到就递增修订：在途的旧对账探测/补登发现自己过期后会直接退出，
+    // 不能拿旧网络的结论覆盖后来那次换网。
+    const generation: number = ++RouteEngine.changeGeneration;
     RouteEngine.changeTimer = setTimeout(() => {
       RouteEngine.changeTimer = -1;
-      void RouteEngine.onNetworkChanged();
+      void RouteEngine.runReconcile(generation);
     }, 1500);
   }
 
   private static changeTimer: number = -1;
+  /** 网络事件修订号；只增不减。 */
+  private static changeGeneration: number = 0;
+  /** 对账单飞：回前台 + 多个网络事件不会并发跑几套 CAS。 */
+  private static reconcileTask: Promise<void> | null = null;
+
+  /** 串行化网络对账；旧修订等待前一轮结束后自行退出。 */
+  private static async runReconcile(generation: number): Promise<void> {
+    const previous: Promise<void> | null = RouteEngine.reconcileTask;
+    const task: Promise<void> = RouteEngine.createReconcileTask(previous, generation);
+    RouteEngine.reconcileTask = task;
+    try {
+      await task;
+    } finally {
+      if (RouteEngine.reconcileTask === task) {
+        RouteEngine.reconcileTask = null;
+      }
+    }
+  }
+
+  private static async createReconcileTask(
+    previous: Promise<void> | null,
+    generation: number
+  ): Promise<void> {
+    if (previous !== null) {
+      await previous;
+    }
+    if (generation !== RouteEngine.changeGeneration) {
+      return;
+    }
+    await RouteEngine.onNetworkChanged(generation);
+  }
 
   /**
    * 启动时的一次性对账（与 `onNetworkChanged` 同规则）。
@@ -228,7 +273,8 @@ export class RouteEngine {
    * 首页预取就不会白走一条错路。
    */
   static async reconcile(): Promise<void> {
-    await RouteEngine.onNetworkChanged();
+    const generation: number = ++RouteEngine.changeGeneration;
+    await RouteEngine.runReconcile(generation);
   }
 
   /**
@@ -258,6 +304,14 @@ export class RouteEngine {
       RouteEngine.pin(other);
       Logger.info('锁定路线无会话而 ' + other + ' 有，自动切回 ' + other);
     }
+  }
+
+  /**
+   * 当前网络事件修订号，供读请求识别「发出后网络已经变化」。
+   * 对齐上游 `ClientNetworkControl.run_read()`：过期的读结果必须作废，写请求不受此约束。
+   */
+  static networkRevision(): number {
+    return RouteEngine.changeGeneration;
   }
 
   /** 探测结论 → 目标路线（上游 `resolve_route` 的 Auto 分支：校外优先 WebVPN）。 */

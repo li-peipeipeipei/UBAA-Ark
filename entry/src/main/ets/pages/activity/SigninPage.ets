@@ -16,6 +16,7 @@ import { SigninClass } from '../../model/ApiTypes';
 import { PageCache } from '../../common/PageCache';
 import { OfflineKey } from '../../common/OfflineCache';
 import { PullToRefresh } from '../../components/PullToRefresh';
+import { qrPhaseOf, SigninPhase, signinPhaseOf } from '../../common/SigninWindow';
 
 /** 签到课堂首帧缓存内容。pendingCourseId / 二维码浮层等交互态不缓存。 */
 interface SigninCache {
@@ -30,31 +31,10 @@ interface SigninCache {
  *
  * 交互刻意做得「一屏一件事」：列表本身就是操作面板，未签到的课右侧直接给按钮，
  * 已签到的显示状态，不额外套一层详情页 —— 上课前那几十秒不该用来点三次。
- */
-
-/**
- * 页内直接签到的时间窗，与上游 2.0.3 对齐：**课前 5 分钟 → 上课后 30 分钟**。
  *
- * 之前鸿蒙版用「课前 10 分钟 → 下课」的单一窗口（产品口径），2026-11-25 真机
- * 18:54 对一门 19:00 开始的课点击（课前 6 分钟），上游回 `ERRCODE=121 / 签到时间有误`：
- * 旧窗口认为开放、上游直接签到窗口（课前 5 分钟起）还没到。白点一次写请求不划算。
- * 二维码仍用独立的「课前 10 分钟 → 下课」窗口（见 `QR_EARLY_MS`），两套不混用。
+ * 时间窗判定统一在 `common/SigninWindow`：主页签到按钮与本页共用同一口径，
+ * 避免出现「主页能点、签到页说未开始」的自相矛盾。
  */
-const SIGNIN_EARLY_MS: number = 5 * 60 * 1000;
-/** 直接签到在上课后多久截止（上游口径；若该课更早下课，按下课时间截断）。 */
-const SIGNIN_LATE_MS: number = 30 * 60 * 1000;
-/** 扫码签到的提前量：上游窗口是课前 10 分钟 → 下课。 */
-const QR_EARLY_MS: number = 10 * 60 * 1000;
-
-/** 一门课「现在能不能点」的结论（只用于展示，不改变上游语义）。 */
-enum SigninPhase {
-  /** 时间窗内（含提前量）：给按钮。 */
-  OPEN,
-  /** 还没到上课时间：灰态「未开始」。 */
-  UPCOMING,
-  /** 直接签到窗口已过（上课后 30 分钟或已下课）：灰态「签到截止 / 已结束」。 */
-  ENDED
-}
 
 @Component
 export struct SigninPage {
@@ -177,30 +157,30 @@ export struct SigninPage {
        * `outcome_unknown` 回读规则也是这个思路，这里对所有回包都执行（写是低频动作，
        * 多一跳只读查询换来「不误报」是值得的）。
        */
-      let onlineSigned = false;
+      /**
+       * 回读是两态之外还要区分「没读到」：网络失败时不能把未确认当成未签到，
+       * 也不能仅凭回包成功就让首页把按钮改成对勾。一次在线查询同时刷新列表，
+       * 避免旧的 isSigned() + load() 对同一接口连查两遍。
+       */
+      let onlineSigned: boolean | null = null;
       try {
-        onlineSigned = await this.isSigned(item.courseId);
+        onlineSigned = await this.refreshSignStatus(item.courseId);
       } catch (error) {
-        // 回读失败不推翻回包：网络问题时保留回包结论，别把成功说成失败
         Logger.warn('写后回读签到状态失败：' + (error as Error).message);
       }
-      if (onlineSigned) {
+      if (onlineSigned === true) {
         // 真实状态已签：以回读为准，覆盖掉任何「失败」回包文案
-        await this.load();
         Toast.show('签到成功（已按课堂系统实际状态确认）');
         SigninEvents.notifyChanged();
         Logger.info('写后回读确认已签到（回包：' + result.message + '），以回读为准');
+      } else if (onlineSigned === false) {
+        Toast.show(result.success
+          ? '签到请求已返回成功，但课堂系统仍显示未签到，请稍后刷新确认'
+          : result.message);
       } else {
-        Toast.show(result.message);
-        // 回包成功 /「已经签到」/「结果未知」也可能意味着状态变了，刷新一次再画
-        if (result.success || result.message.indexOf('已经签到') >= 0 ||
-          result.message.indexOf('结果未知') >= 0) {
-          await this.load();
-        }
-        if (result.success) {
-          // 告诉首页：那边「今日课程」里的签到按钮该换成对勾了
-          SigninEvents.notifyChanged();
-        }
+        Toast.show(result.success
+          ? '签到请求已提交，状态未能确认，请刷新课堂状态'
+          : result.message);
       }
     } catch (error) {
       const message = error instanceof ApiError
@@ -215,19 +195,30 @@ export struct SigninPage {
   /* ---------------------------- 签到二维码 ---------------------------- */
 
   /**
-   * 二维码面板的「已签到」探测。
+   * 写后在线回读：一次查询同时刷新当前列表，返回三态。
    *
-   * 面板开着的时候对面可能已经扫完了，不轮询就只能让用户自己退出去看。
-   * 这里直接复用今日课堂的在线查询（与 `load()` 同一个接口），按排课 id 匹配。
+   * - `true` / `false`：课堂系统明确给出状态；
+   * - `null`：查询成功但目标已不在列表，无法确认（不是「未签到」）。
+   *
+   * 查询抛错由调用方捕获，不会在这里伪装成 false。
    */
-  private async isSigned(courseId: string): Promise<boolean> {
+  private async refreshSignStatus(courseId: string): Promise<boolean | null> {
     const classes: SigninClass[] = await ApiService.fetchSigninClasses();
+    this.classes = classes;
+    this.loadState = LoadState.SUCCESS;
+    this.pickActiveCourse();
+    PageCache.save(OfflineKey.SIGNIN, { classes: classes } as SigninCache);
     for (let i = 0; i < classes.length; i++) {
       if (classes[i].courseId === courseId) {
         return classes[i].signStatus === 1;
       }
     }
-    return false;
+    return null;
+  }
+
+  /** 二维码面板的轮询入口：只有课堂系统明确返回已签到才关闭面板。 */
+  private async checkSignedForSheet(courseId: string): Promise<boolean> {
+    return (await this.refreshSignStatus(courseId)) === true;
   }
 
   private timeRange(item: SigninClass): string {
@@ -255,26 +246,7 @@ export struct SigninPage {
    * 宁可让用户点一次，也别凭空拦死。二维码有独立窗口，见 `qrPhase()`。
    */
   private phase(item: SigninClass): SigninPhase {
-    const begin: Date | null = DateUtil.parseDateTime(item.classBeginTime);
-    const end: Date | null = DateUtil.parseDateTime(item.classEndTime);
-    if (begin !== null) {
-      const beginMs: number = begin.getTime();
-      if (this.nowMs < beginMs - SIGNIN_EARLY_MS) {
-        return SigninPhase.UPCOMING;
-      }
-      let deadlineMs: number = beginMs + SIGNIN_LATE_MS;
-      if (end !== null && end.getTime() < deadlineMs) {
-        deadlineMs = end.getTime();
-      }
-      if (this.nowMs > deadlineMs) {
-        return SigninPhase.ENDED;
-      }
-      return SigninPhase.OPEN;
-    }
-    if (end !== null && this.nowMs > end.getTime()) {
-      return SigninPhase.ENDED;
-    }
-    return SigninPhase.OPEN;
+    return signinPhaseOf(item, this.nowMs);
   }
 
   /**
@@ -284,15 +256,7 @@ export struct SigninPage {
    * 但已不能直接签到」的那段时间误标成「课堂已结束，无法扫码签到」。
    */
   private qrPhase(item: SigninClass): SigninPhase {
-    const begin: Date | null = DateUtil.parseDateTime(item.classBeginTime);
-    const end: Date | null = DateUtil.parseDateTime(item.classEndTime);
-    if (begin !== null && this.nowMs < begin.getTime() - QR_EARLY_MS) {
-      return SigninPhase.UPCOMING;
-    }
-    if (end !== null && this.nowMs > end.getTime()) {
-      return SigninPhase.ENDED;
-    }
-    return SigninPhase.OPEN;
+    return qrPhaseOf(item, this.nowMs);
   }
 
   private signedCount(): number {
@@ -777,7 +741,7 @@ export struct SigninPage {
         initialSigned: this.activeSigned(),
         statusHint: this.qrStatusHint(this.activeQrPhase()),
         statusPositive: this.qrStatusPositive(this.activeQrPhase()),
-        onCheckSigned: (): Promise<boolean> => this.isSigned(this.activeCourseId)
+        onCheckSigned: (): Promise<boolean> => this.checkSignedForSheet(this.activeCourseId)
       })
     }
   }
@@ -818,7 +782,7 @@ export struct SigninPage {
         initialSigned: item.signStatus === 1,
         statusHint: this.qrStatusHint(now),
         statusPositive: this.qrStatusPositive(now),
-        onCheckSigned: (): Promise<boolean> => this.isSigned(item.courseId)
+        onCheckSigned: (): Promise<boolean> => this.checkSignedForSheet(item.courseId)
       }),
       autoCancel: true,
       alignment: DialogAlignment.Center,

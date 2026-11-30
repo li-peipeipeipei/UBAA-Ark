@@ -29,6 +29,7 @@ import { CourseClass, Exam, SigninClass, SpocAssignment, Term, TodayClass, Week,
 import { columnsByMinWidth, isTwoPane, KEY_BREAKPOINT } from '../../common/Breakpoint';
 import { RECENT_STORE_LIMIT, RecentFeatures } from '../../common/RecentFeatures';
 import { KEY_SIGNIN_VERSION, SigninEvents } from '../../common/SigninEvents';
+import { SigninPhase, signinPhaseOf } from '../../common/SigninWindow';
 import { allFeatures, FeatureItem } from '../../components/FeatureRegistry';
 import { ScheduleColors } from '../../common/ScheduleColors';
 import { PageCache } from '../../common/PageCache';
@@ -82,14 +83,6 @@ function nowHHmm(): string {
   return (hour < 10 ? '0' : '') + hour.toString() + ':' +
     (minute < 10 ? '0' : '') + minute.toString();
 }
-
-/**
- * 签到按钮的提前量：教师常在上课前几分钟开窗。
- *
- * 与 `SigninPage` 的 `SIGNIN_EARLY_MS` 保持一致（10 分钟）—— 两处口径不一致会出现
- * 「首页能点、签到页说未开始」这种自相矛盾。
- */
-const SIGNIN_EARLY_MINUTES: number = 10;
 
 /** `HH:mm` → 一天中的分钟数；解析不了返回 -1。 */
 function minutesOf(hhmm: string): number {
@@ -323,7 +316,7 @@ export struct HomePage {
   /**
    * 「现在」的毫秒数，30 秒刷一次。
    *
-   * 首页往往在课间一直开着，13:45 一到（开课前 15 分钟）按钮要自己冒出来，
+   * 首页往往在课间一直开着，一旦跨过签到窗口边界（开课前 5 分钟）按钮要自己冒出来，
    * 不能等用户下拉刷新。
    */
   @State private nowMs: number = Date.now();
@@ -1099,15 +1092,20 @@ export struct HomePage {
     return date.getHours() * 60 + date.getMinutes();
   }
 
-  /** 这门课现在是否落在可签到的窗口里：开课前 15 分钟 ～ 下课。 */
-  private signinOpen(item: TodayClass): boolean {
-    const begin: number = minutesOf(startTimeOf(item));
-    const end: number = minutesOf(endTimeOf(item));
-    if (begin < 0 || end < 0) {
-      return false;
-    }
-    const now: number = this.nowMinuteOfDay();
-    return now >= begin - SIGNIN_EARLY_MINUTES && now <= end;
+  /**
+   * 这门课现在是否落在「页内直接签到」窗口里。
+   *
+   * 🔴 与签到页共用 `common/SigninWindow` 的同一份判定（课前 5 分钟 → 上课后 30 分钟、
+   * 下课截断），并且**用 iclass 的完整时间串**（`SigninClass.classBeginTime/classEndTime`），
+   * 不再用教务的 `HH:mm` 分节时间自己算。
+   *
+   * 之前主页用「课前 10 分钟 → 下课」的旧口径，签到页用上游 2.0.3 口径，出现
+   * 「主页能点、签到页说未开始」的自相矛盾；11-25 真机在非窗口时段点了一次，上游回
+   * `ERRCODE=121`。匹配不到 iclass 记录（target 为 null）时不显示按钮 —— 没有课程 id
+   * 就无法提交，点了也只会失败。
+   */
+  private signinOpen(target: SigninClass): boolean {
+    return signinPhaseOf(target, this.nowMs) === SigninPhase.OPEN;
   }
 
   /**
@@ -1121,7 +1119,10 @@ export struct HomePage {
    * 判定顺序有讲究：「已签到」优先于时间 —— 下课之后签到成功的课，用户要看的是
    * 「签上了」而不是「已结束」。
    *
-   * 这个字符串同时进 ForEach 的 key —— 状态变了行才会重建，否则跨过 13:45 那一刻
+   * 时间与窗口一律走 `common/SigninWindow`（iclass 完整时间串），与签到页同源：
+   * `ENDED` → 「未签」，`OPEN` → 按钮，`UPCOMING` → 原图标。
+   *
+   * 这个字符串同时进 ForEach 的 key —— 状态变了行才会重建，否则跨过窗口边界那一刻
    * 按钮不会自己冒出来。
    */
   private signinSlot(item: TodayClass): string {
@@ -1132,11 +1133,11 @@ export struct HomePage {
     if (target.signStatus === 1) {
       return 'signed';
     }
-    const end: number = minutesOf(endTimeOf(item));
-    if (end >= 0 && this.nowMinuteOfDay() > end) {
+    const phase: SigninPhase = signinPhaseOf(target, this.nowMs);
+    if (phase === SigninPhase.ENDED) {
       return 'missed';
     }
-    return this.signinOpen(item) ? 'open' : 'idle';
+    return this.signinOpen(target) ? 'open' : 'idle';
   }
 
   /** 这一行是不是正在提交签到（用来把按钮换成转圈）。 */
@@ -1231,8 +1232,8 @@ export struct HomePage {
         .backgroundColor(AppColor.textTertiary)
         .justifyContent(FlexAlign.Center)
       } else if (this.signinSlot(item) === 'open') {
-        // 开课前 15 分钟 ～ 下课：原位换成签到按钮，尺寸 / 圆角与课程图标完全一致，
-        // 行高不变，列表不会因为按钮出现而跳动。
+        // 直接签到窗口（课前 5 分钟 ～ 上课后 30 分钟、下课截断）：原位换成签到按钮，
+        // 尺寸 / 圆角与课程图标完全一致，行高不变，列表不会因为按钮出现而跳动。
         Row() {
           if (this.isPendingSignin(item)) {
             LoadingProgress()
@@ -1496,7 +1497,7 @@ export struct HomePage {
             // —— 卡片标题写着「3 节课」，下面三行还是刷新前的旧课（调课/换教室后看得到）。
             item.bizName + '|' + (item.time === undefined ? '' : item.time) +
               '|' + (item.place === undefined ? '' : item.place) + '|' + index.toString() +
-              // 签到槽位也是身份的一部分：跨过「开课前 15 分钟」或签完之后，
+              // 签到槽位也是身份的一部分：跨过直接签到窗口边界或签完之后，
               // key 变了这一行才会重建，图标/按钮/对勾才能自己切换。
               '|' + this.signinSlot(item))
         }

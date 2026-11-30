@@ -141,7 +141,7 @@
 |---|---|---|
 | `LocalSpocService.withAuth` | `await request()` 抛异常直接冒泡，不重试不清 token | ✅ 已符合 |
 | `LocalYgdkService.postForm` | 仅 `probe.authExpired`（上游 `code === -98`）才清 `auth` | ✅ 已符合 |
-| `LocalSigninService` | 仅 `signRetryWorthy`（3xx/非 2xx/非 JSON）才重登 | ✅ 已符合 |
+| `LocalSigninService` | 写请求发送后任何失败只返回「结果未知」，不重登重发；读请求失效才撤销本路线凭据重换一次 | ✅ 已符合（2026-11-30 收紧） |
 | `LocalPortalService` | 只认 `e === 10013` | ⚠️ 比上游窄，**故意不改** |
 
 门户那一条：上游额外放宽到「已有 Cookie 且 `UpstreamUnavailable` + `kind == Authentication`」。
@@ -172,8 +172,81 @@
   - 仅签到提交改动：`entry-default-signed.hap` 2026-11-20 19:28:53
   - 含二维码面板：`entry-default-signed.hap` 2026-11-20 20:58:49，`SigninQrSheet` 零告警
   - 两次均无 `ArkTS:ERROR`
-- 真机验证：**未执行**（`hdc list targets` 为空，设备未连接）。待验证项：
+
+## 2026-11-30：按 2.1.0 收紧签到写入边界与会话代次
+
+参考工程：`C:\Users\Lipeipeipeipei\Downloads\UBAA-2.1.0`
+（核心依据 `crates/ubaa_core/src/features/signin.rs`、`facade/routing.rs`、
+`internal/runtime.rs`、`connection/control.rs`）。
+
+- **按路线隔离 iclass 凭据**：`userId` / `sessionId` 从进程级单例改为
+  DIRECT / WEBVPN 两张表，并给每条路线加 generation；登出、换账号、会话失效时
+  递增代次，旧任务晚返回也不能回填。
+- **换取单飞**：同一路线上的「今日列表 / 写前复核 / 二维码」共享一个
+  `Promise`；`loginName` 缺失时先恢复所需路线再复核一次，对齐 2.1.0
+  `recover_required_session(Signin)`。
+- **写前在线复核**：先读今日课堂，目标不存在 / 重复 / 已签到都不发写请求；
+  确认后若路线变化则终止本次操作，不跨路线提交。
+- **写入只发一次**：`stu_auto_sign` 请求一旦交给传输层，3xx、非 2xx、传输异常、
+  JSON 解析失败统一返回「结果未知」；不再重登重发，交给页面回读最终状态。
+- **回读三态**：`SigninPage` 区分「明确已签 / 明确未签 / 未读到」，只在明确已签时
+  通知首页更新；一次查询同时刷新列表，避免旧实现同一接口查两遍。
+- **构建验证**：无增量 `assembleHap` BUILD SUCCESSFUL，`entry-default-signed.hap`
+  2026-11-30 18:34:56；已 `hdc install -r` 到真机 5BH0225225059892，未启动应用、未执行真实签到。
+- **代次初值 bug 修复（18:40 重建 / 18:42 重装）**：真机截图反馈首次进入签到页报
+  「课堂签到会话在换取期间已失效，请重试」。根因是 `loginForRoute()` 捕获代次时用
+  `generations.get(mode) ?? 0`，`loginOnce()` 比较时却直接取 Map，首次换取时
+  `undefined !== 0` 恒真。比较处改为同样 `?? 0` 后无增量重建成功并重新安装。
+- 真机验证：**未执行**（未启动应用、未点按、未截图）。待验证项：
+  0. 首次进入课堂签到页不再报「课堂签到会话在换取期间已失效，请重试」（18:42 新包待确认）；
   1. `stu_auto_sign` 的 **8181 端口**在鸿蒙真机是否可达（是否被网络安全策略拦截）；
   2. 实际提交结果（需教师开窗时段，写操作，需确认）；
   3. 二维码能否被 iClass App / 微信正确识别；
   4. 「保存到相册」的 `showAssetsCreationDialog` + `fileIo` 写 media uri 是否成功。
+
+### 2026-11-30 续：合法时段签到弹「结果未知」的真实根因 —— Content-Type 带了 charset
+
+用户 18:55 在合法时段点签到，弹「签到结果未知，请刷新今日课堂确认状态后再决定是否重试」。
+从真机持久化日志 `/data/log/hilog/hilog.694~697.20261130-18*.gz` 复原出完整链路：
+
+```
+上游 POST .../https-8181/<加密host>/app/course/stu_auto_sign.action
+       -> 302 → .../jsp/error.jsp
+签到写响应无法确认：HTTP 302 courseSchedId=25374876
+```
+
+- **不是换网 / 会话问题**：WEBVPN 与 DIRECT 两条路线的 POST **都** 302；同一时刻
+  8347 的 `get_stu_course_sched.action` 用同一份 `sessionid` 头持续 200，证明
+  iclass 会话有效、8181 端口可达（能收到 302 说明 TCP/TLS 通了）。
+- **不是客户端误判**：2.1.0 `perform_signin` 对 `response.status != 200` 同样返回
+  `outcome_unknown`；`transportDead` 把 302 判为结果未知符合上游合同。弹窗只是**如实上报**。
+- **真正差异在请求头**：`UpstreamClient.postForm` 默认把 Content-Type 写死成
+  `application/x-www-form-urlencoded; charset=UTF-8`。而 2.1.0 `submit_signin` 用的是
+  精确值 `application/x-www-form-urlencoded`（无 charset）。`error.jsp` 页面正文是
+  「无法访问本页的原因是：null」—— 老 Struts 表单接口对带 charset 的 Content-Type
+  解析出 null 参数后 NPE，302 到错误页。
+- **修复**：`LocalSigninService.signIn()` 在 extraHeaders 里覆盖
+  `content-type` 为无 charset 的精确值（`sendOnce` 中 extraHeaders 会覆盖 options.contentType）。
+  同时 302 分支日志补上 `location` 与正文摘要，便于下次真机定位。
+- **验证**：无增量 `assembleHap` BUILD SUCCESSFUL（19:xx），`hdc install -r` 成功。
+  真实签到提交是写操作且需在教师开窗时段，未自动执行，等用户确认。
+
+### 2026-11-30 续 2：主页签到按钮时段与签到页对齐（抽公共判定）
+
+发现两处**口径分裂**（11-25 真机「主页能点、签到页说未开始」的根源）：
+
+| 位置 | 数据源 | 窗口 |
+|---|---|---|
+| `SigninPage.phase()` | iclass `classBeginTime/classEndTime`（完整日期时间） | 课前 5 分钟 → 上课后 30 分钟，下课截断（上游 2.0.3 口径）✅ |
+| `HomePage.signinOpen()` | 教务 `HH:mm` 分节时间 | 课前 10 分钟（注释还写 15）→ 下课 ❌ |
+
+- **新增** `common/SigninWindow.ets`：导出 `SIGNIN_EARLY_MS`（5min）、`SIGNIN_LATE_MS`（30min）、
+  `QR_EARLY_MS`（10min）、`SigninPhase` 枚举、`signinPhaseOf(item, nowMs)` / `qrPhaseOf(...)`。
+  这是时段判定的**唯一入口**，两处共用同一函数与同一份 iclass 时间数据。
+- **签到页**：删掉本地常量与枚举，`phase()` / `qrPhase()` 改为委托公共函数（行为不变）。
+- **主页**：`signinOpen(target: SigninClass)` 改用 `signinPhaseOf(target, nowMs) === OPEN`；
+  `signinSlot()` 的 `missed` 也改用同一 `SigninPhase.ENDED`，不再用教务 `HH:mm` 自己算。
+  匹配不到 iclass 记录（target 为 null）不显示按钮 —— 没有 courseId 无法提交。
+  三处旧文案「课前 15 分钟」同步改掉。
+- **验证**：无增量 `assembleHap` BUILD SUCCESSFUL（21:50:16，HAP 66,434,820 字节），
+  `hdc install -r` 成功。未启动应用、未点按、未截图。

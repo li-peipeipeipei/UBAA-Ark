@@ -139,7 +139,12 @@
 - `RouteEngine` 用官方 `connection.getDefaultNetSync().netId !== 0` 区分「校外但联网」
   与「完全断网」（`CampusProbe` 两者都回 OFF_CAMPUS，不能代替）；断网事件里只作废缓存，
   不探测、不补登，避免留下无谓的失败冷却。
-- 检测到「无 → 有」时：跳过补登冷却强制恢复一次；同时写 `networkBackTick` 到 AppStorage。
+- 检测到「无 → 有」时：**先**跳过补登冷却强制恢复当前路线会话，**恢复完成后**再写
+  `networkBackTick` 到 AppStorage。旧实现先广播后补登，错误页会抢在会话回来前重试，
+  表现为「联网了仍然全部加载失败」。
+- 网络事件带递增 revision；对账串行单飞，旧的探测/补登发现自己过期就退出。
+  读请求记下发出时的 revision 与路线，期间换网的结果直接作废（对齐上游
+  `ClientNetworkControl.run_read`）；写请求不受此规则约束，永不重放。
 - `ErrorView` 订阅该键，所有仍挂载的错误页自动调用各自的 `onRetry()`。
   已逐一核对 23 处 `ErrorView` 的重试回调都是读操作，不会重发写请求（签到、预约、提交等）。
 

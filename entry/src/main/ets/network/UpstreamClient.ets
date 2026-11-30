@@ -217,8 +217,20 @@ export class UpstreamClient {
     logicalUrl: string,
     options: SendOptions
   ): Promise<UpstreamResponse> {
+    // 对齐上游 ClientNetworkControl.run_read：读请求记下发出时的网络修订与路线。
+    // 期间发生换网，返回的结果可能来自旧通道，必须作废；写请求不能用这个规则重放。
+    const startedRevision: number = RouteEngine.networkRevision();
+    const startedMode: ConnectionMode = RouteScope.mode();
     try {
-      return await UpstreamClient.sendOnce(method, logicalUrl, options);
+      const response: UpstreamResponse =
+        await UpstreamClient.sendOnce(method, logicalUrl, options);
+      if (options.isRead && !RouteScope.isScoped() &&
+        (startedRevision !== RouteEngine.networkRevision() ||
+          startedMode !== RouteScope.mode())) {
+        throw ApiError.network('网络已切换，读取结果已作废，请重新加载',
+          hostOfUrl(logicalUrl));
+      }
+      return response;
     } catch (error) {
       const apiError = error as ApiError;
       const networkFailure: boolean = apiError instanceof ApiError && apiError.networkFailure;
