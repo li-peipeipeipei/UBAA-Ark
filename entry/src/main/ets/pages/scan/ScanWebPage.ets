@@ -38,7 +38,6 @@ export struct ScanWebPage {
   /** 系统深浅色（EntryAbility.onConfigurationUpdate 实时写入），用于网页反色与底部延伸块同步。 */
   @StorageProp('isDark') private isDark: boolean = false;
   @State private loadUrl: string = '';
-  @State private failed: boolean = false;
 
   private controller: webview.WebviewController = new webview.WebviewController();
 
@@ -50,7 +49,6 @@ export struct ScanWebPage {
     const target = this.rawUrl.trim();
     if (target.length === 0) {
       Logger.warn('扫一扫：没有拿到网页地址');
-      this.failed = true;
       return;
     }
     const mode: ConnectionMode = TokenStore.getConnectionMode();
@@ -128,19 +126,14 @@ export struct ScanWebPage {
   @Builder
   pageContent() {
     Column() {
-      if (this.loadUrl.length > 0 && !this.failed) {
-        Web({
-          src: this.loadUrl,
-          controller: this.controller
-        })
+      if (this.loadUrl.length > 0) {
+        Web({ src: this.loadUrl, controller: this.controller })
           .width('100%')
-          // 视口高度 = 外层高度 − 底部延伸块；网页自身的滚动区自然止于底栏上沿。
+          // 视口高度 = 外层高度 − 底部延伸块；网页自己的滚动区自然止于底栏上沿。
           // 不做 expandSafeArea(BOTTOM)，否则视口又铺到底栏背后，内容仍被盖住。
           .layoutWeight(1)
-          // 网页深色模式跟随系统；校内站点大多没适配深色，forceDarkAccess 用系统
-          // 反色算法把高亮色转成低光色（官方 API9+，跟随 On/Auto 生效）。
-          // 背景色也跟随系统：强制深色下 Web 默认背景会变黑，这里显式指定避免
-          // 页面加载瞬间白底闪一下，且与底部延伸块同色。
+          // 网页深色模式跟随系统，未适配深色的校内站点由 forceDarkAccess 反色。
+          // 背景色显式跟随系统，避免加载瞬间白闪，且与底部延伸块同色。
           .darkMode(WebDarkMode.Auto)
           .forceDarkAccess(true)
           .backgroundColor(this.isDark ? Color.Black : Color.White)
@@ -160,21 +153,19 @@ export struct ScanWebPage {
           })
           .onErrorReceive((event: OnErrorReceiveEvent) => {
             if (event.error !== undefined) {
-              Logger.warn('扫一扫：网页资源加载失败 ' + event.error.getErrorInfo());
+              Logger.warn('扫一扫：资源加载失败 ' + event.error.getErrorInfo());
             }
           })
 
-        // 底栏背后的空白延伸：与网页底色同色，替代原来的网页内 CSS padding。
-        // 跟随系统深浅色：深色时网页反色成黑底，这里同步变黑，底栏背后才不会
-        // 露出一块白板（官方也建议深色下 Web 背景置黑，与网页保持一致）。
+        // 底栏背后的空白延伸：跟随系统深浅色，与反色后的网页底色一致。
         // ⚠️ 不能用 AppColor.pageBackground：它与网页反色后的底色不同源，会断带。
-        // 高度：手机端 contentBottomInset(104) − 16 = 88vp，与 SPOC 页一致；
-        // 侧栏形态（24vp，无悬浮底栏）保持原值。
+        // 高度：手机端比 contentBottomInset(104vp) 少 16vp → 上沿下移，可多露一行正文；
+        // 侧栏形态（24vp，无悬浮底栏）保持原值，避免减完只剩 8vp。
         Column()
           .width('100%')
           .height(AppSize.contentBottomInset > 50 ? AppSize.contentBottomInset - 16 : AppSize.contentBottomInset)
           .backgroundColor(this.isDark ? Color.Black : Color.White)
-      } else if (this.failed) {
+      } else {
         Column({ space: 12 }) {
           Text('无法打开这个二维码')
             .fontSize(18)
@@ -199,13 +190,16 @@ export struct ScanWebPage {
   build() {
     PullToRefresh({
       onRefresh: async () => {
-        if (this.loadUrl.length === 0 || this.failed) {
-          // 首次地址改写失败时，下拉给一次重新注入 Cookie / 重算地址的机会。
-          await this.prepare();
-          return;
-        }
         try {
+          // 重刷当前地址：不重新走地址改写 / Cookie 注入，避免会话被二次处理。
           this.controller.refresh();
+          // ⚠️ controller.refresh() 是同步 void，若直接 resolve，PullToRefresh 会在
+          // 同一微任务里把 showSpinner / refreshing 置回 false；ArkUI 按帧渲染
+          // （约 16ms），LoadingProgress 还没绘制就被卸载 —— 下拉有响应、页面也
+          // 刷新了，唯独看不到转圈（真机已见）。等 600ms 保证动画至少可见一帧。
+          await new Promise<void>((resolve: () => void) => {
+            setTimeout(() => { resolve(); }, 600);
+          });
         } catch (error) {
           Logger.warn('扫一扫网页：刷新失败 ' + (error as BusinessError).message);
         }

@@ -1,9 +1,7 @@
 import { LoadState } from '../../common/AppRouter';
 import { OfflineCache, OfflineKey, offlineNote } from '../../common/OfflineCache';
 import { TokenStore } from '../../network/TokenStore';
-import { CardCache, CardClassroom } from '../../common/CardCache';
 import { DateUtil } from '../../common/DateUtil';
-import { GlobalContext } from '../../common/GlobalContext';
 import { Logger } from '../../common/Logger';
 import { Toast } from '../../common/Toast';
 import { ApiError } from '../../network/ApiError';
@@ -159,7 +157,6 @@ export struct ClassroomPage {
       // 查询失败：若本机有上次结果就退回去，别让用户对着空页面
       if (this.restoreOffline()) {
         Logger.warn('教室查询失败，退回上次结果：' + (error as Error).message);
-        this.pushToCards();
         return;
       }
       this.errorMessage = error instanceof ApiError ?
@@ -167,7 +164,6 @@ export struct ClassroomPage {
       this.loadState = LoadState.ERROR;
       Logger.error('教室查询失败：' + (error as Error).message);
     }
-    this.pushToCards();
   }
 
   /**
@@ -206,55 +202,6 @@ export struct ClassroomPage {
     this.loadState = LoadState.SUCCESS;
     this.offlineNote = offlineNote(OfflineCache.savedAt(OfflineKey.CLASSROOM, account));
     return true;
-  }
-
-  /**
-   * 把这次查询的空闲教室写进桌面卡片缓存（空闲间数 + 一个具体教室号）。
-   *
-   * 与课表卡同样的道理：卡片进程不能联网（见 `CardCache`）。
-   *
-   * 两个关键取舍：
-   * 1. **只记「这一批」不记历史**：卡片上明确写出查询日期，用户能判断新鲜度 ——
-   *    空闲教室是按天查的，隔天再显示昨天的结果毫无意义甚至误导；
-   * 2. **给一个具体教室号而不只是间数**：「空闲 12 间」用户还得再点进去查，
-   *    直接给出 `J3-101` 才能一眼决定去不去。
-   */
-  private pushToCards(): void {
-    try {
-      let total: number = 0;
-      let firstRoom: string = '';
-      let firstBuilding: string = '';
-      const buildings: string[] = this.buildings;
-      for (let i = 0; i < buildings.length; i++) {
-        const rooms: ClassroomInfo[] = this.roomsOf(buildings[i]);
-        total += rooms.length;
-        if (firstRoom.length === 0 && rooms.length > 0) {
-          firstRoom = rooms[0].name;
-          firstBuilding = buildings[i];
-        }
-      }
-      const isToday: boolean = this.selectedDate === DateUtil.today();
-      const snapshot: CardClassroom = {
-        dateText: (isToday ? '今天 · ' : '') + this.dateLabel(this.selectedDate),
-        roomText: firstRoom.length > 0 ? firstRoom : '暂无',
-        summary: total > 0 ?
-          ('空闲 ' + total.toString() + ' 间 · ' + firstBuilding) :
-          '当天没有空闲教室',
-        ready: true
-      };
-      Logger.info('写入空闲教室卡片：' + snapshot.dateText + ' ' + snapshot.summary);
-      CardCache.saveClassroom(GlobalContext.getContext(), snapshot);
-    } catch (error) {
-      Logger.warn('写入空闲教室卡片缓存失败：' + (error as Error).message);
-    }
-  }
-
-  /** `2026-10-15` → `10月15日`；格式不认就原样返回。 */
-  private dateLabel(text: string): string {
-    if (text.length >= 10) {
-      return text.substring(5, 7) + '月' + text.substring(8, 10) + '日';
-    }
-    return text;
   }
 
   /* ---------------------------- 选择器候选 ---------------------------- */

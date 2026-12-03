@@ -1,5 +1,6 @@
 import { AppColor } from '../components/AppTheme';
 import { Logger } from '../common/Logger';
+import { ConnectionMode, RoutePolicy } from '../common/AppConfig';
 import { ApiError } from '../network/ApiError';
 import { ApiService } from '../network/ApiService';
 import { RouteEngine } from '../network/RouteEngine';
@@ -90,24 +91,44 @@ struct Index {
       }
       const apiError = error as ApiError;
       if (apiError instanceof ApiError && apiError.status === 401) {
-        // 会话失效 ≠ 必须手输密码：已保存凭据时先在后台补登一次
-        // （换网后旧路线的会话失效是最常见的场景，原版在这里是完全无感的）
-        // 上游已明确 401：这是用户需要的恢复动作，跳过补登冷却窗口
-        const restored: boolean = await ApiService.ensureSession(undefined, true);
+        // 会话失效 ≠ 必须手输密码。对齐原版「双路线各自恢复」：
+        // status() 打的是当前路线，但换网后**另一条**路线的会话往往还活着
+        // （校内登录只建 DIRECT 槽 → 切蜂窝后 WebVPN 槽空，反之亦然）。
+        // 只补当前路就弹登录页，正是「总提示重新登录、手动退出再登录才正常」的成因。
+        const current: ConnectionMode = TokenStore.getConnectionMode();
+        const other: ConnectionMode = current === ConnectionMode.DIRECT
+          ? ConnectionMode.WEBVPN : ConnectionMode.DIRECT;
+
+        // ① 先把「活会话所在的那条路」找回来（同步、无请求），避免对空路补登。
+        RouteEngine.ensureSessionRoute();
+        // ② 补当前路（上游明确 401，force 跳过冷却）。
+        let restored: boolean = await ApiService.ensureSession(current, true);
+        let restoredMode: ConnectionMode = current;
+        // ③ 当前路补不回来，再补另一条路 —— 等价于手动登录的 loginDual 效果。
+        if (!restored) {
+          restored = await ApiService.ensureSession(other, true);
+          if (restored) {
+            restoredMode = other;
+            // 只有 AUTO 策略才钉路；显式策略下不动用户选择，只把会话补回来。
+            if (TokenStore.getRoutePolicy() === RoutePolicy.AUTO) {
+              RouteEngine.pinMode(other);
+            }
+          }
+        }
         if (seq !== this.verifySeq) {
           return;
         }
         if (restored) {
-          Logger.info('会话已用已保存凭据静默恢复');
+          Logger.info('会话已用已保存凭据静默恢复（路线 ' + restoredMode + '）');
           lastVerifiedAt = Date.now();
           return;
         }
+        // 两条路都无法恢复：清当前槽（另一条可能仍有活会话，清全量会浪费），
+        // 回到登录页让用户重新认证。
         TokenStore.clear();
-        // ⚠️ 只清当前路线：另一条路线的槽位可能还活着，清全量会让下次换网白白重登
-        TokenStore.clearLocalSession();
-        // 已确认失效：清掉时间戳，下次进主页（重新登录后）立刻再校验一次
+        TokenStore.clearLocalSession(current);
         lastVerifiedAt = 0;
-        Logger.warn('会话已失效且无法静默恢复，需要重新登录');
+        Logger.warn('两条路线均无法静默恢复，需要重新登录');
         this.loggedIn = false;
       } else {
         // 网络抖动：不打扰用户，数据页自己会重试

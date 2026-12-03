@@ -220,16 +220,20 @@ export default class EntryAbility extends UIAbility {
       net.register(() => {
         Logger.info('网络变化监听已注册');
       });
-      // 三个事件连着来是常态（netLost → netCapabilitiesChange → netAvailable），
-      // RouteEngine.notifyNetworkChanged 内部 1.5s 去抖，不必在这里再挡。
+      // 三个事件连着来是常态（netLost → netCapabilitiesChange → netAvailable）。
+      // 🔴 关键：每个事件到达瞬间先调 `notePlatformNetworkEvent` 同步采样网络身份
+      // （netId + bearerTypes）。官方明确「网络类型切换也会触发 netLost +
+      // netCapabilitiesChange」，而 Wi-Fi ↔ 蜂窝全程 netId 非 0，单看「有网/无网」
+      // 布尔无法识别。采样结果存成 sticky 标志，之后 1.5s 去抖只合并对账次数，
+      // 不会把「换网了」这件事本身吞掉。
       net.on('netAvailable', () => {
-        RouteEngine.notifyNetworkChanged();
+        RouteEngine.notePlatformNetworkEvent();
       });
       net.on('netCapabilitiesChange', () => {
-        RouteEngine.notifyNetworkChanged();
+        RouteEngine.notePlatformNetworkEvent();
       });
       net.on('netLost', () => {
-        RouteEngine.notifyNetworkChanged();
+        RouteEngine.notePlatformNetworkEvent();
       });
       this.netConnection = net;
     } catch (error) {
@@ -263,7 +267,8 @@ export default class EntryAbility extends UIAbility {
       this.lastWant = null;
     }
     // 回前台重新校一次网络：关 App 期间可能已经换网（宿舍 Wi-Fi → 教室流量）
-    RouteEngine.notifyNetworkChanged();
+    // 同样走带身份采样的入口，才能识别「一直有网但换了承载类型」
+    RouteEngine.notePlatformNetworkEvent();
     // 通知 UI 刷新（课表页订阅了这个 AppStorage 事件）
     AppStorage.set<boolean>('appForegroundTick', !this.foregroundTick);
   }

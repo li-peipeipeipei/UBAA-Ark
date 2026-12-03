@@ -1040,13 +1040,21 @@ export struct HomePage {
 
   private examDateText(): string {
     const exam = this.nextExam;
+    let date: string = '';
     if (exam.examDate !== undefined && exam.examDate.length > 0) {
-      return exam.examDate;
+      date = exam.examDate;
+    } else if (exam.examTimeDescription !== undefined && exam.examTimeDescription.length > 0) {
+      date = exam.examTimeDescription;
+    } else {
+      return '时间待定';
     }
-    if (exam.examTimeDescription !== undefined) {
-      return exam.examTimeDescription;
+    // 上游 examDate 末尾的 00:00:00 是占位；真实时段在 startTime/endTime。
+    const start: string = exam.startTime === undefined ? '' : exam.startTime;
+    const end: string = exam.endTime === undefined ? '' : exam.endTime;
+    if (start.length > 0 && end.length > 0) {
+      return date + ' ' + start + '-' + end;
     }
-    return '时间待定';
+    return date;
   }
 
   /** 这堂课是否已经上完（结束时间早于当前时刻）。 */

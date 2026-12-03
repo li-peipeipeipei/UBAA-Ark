@@ -46,6 +46,26 @@ export class RouteEngine {
   /** 上一次观察到的网络可用性。初值取真实状态，断网启动也能识别「恢复」。 */
   private static lastOnline: boolean = RouteEngine.isOnline();
   /**
+   * 上一次观察到的默认网络句柄 id（0 = 无网）。
+   * 与 `lastOnline` 分开存：Wi-Fi ↔ 蜂窝切换时 netId 全程非 0，但值会变，
+   * 这是识别「承载类型切换」而不是「无→有」的关键证据。
+   */
+  private static lastNetId: number = RouteEngine.currentNetId();
+  /**
+   * 上一次观察到的承载类型签名（NetBearType 值排序拼接，如 "0"=蜂窝 / "1"=Wi-Fi）。
+   * 双卡/双待时 netId 可能不变而 bearerTypes 变，两个维度都要看。
+   */
+  private static lastBearer: string = RouteEngine.currentBearer();
+  /**
+   * sticky：自上次对账以来是否出现过「离线」或「网络身份变化」。
+   *
+   * 🔴 必须粘住直到对账消费掉：换网是一串事件（netLost → capabilitiesChange →
+   * netAvailable），1.5s 去抖只执行**最后一次** onNetworkChanged。若不在事件
+   * 到达时把「变了」记下来，最后一次看到的 online=true / lastOnline=true，
+   * 就会判定 justBack=false 而跳过恢复 —— 这正是校园网↔蜂窝互切不自愈的根因。
+   */
+  private static changePending: boolean = false;
+  /**
    * 登录前选路：探测一次，把 AUTO 的目标路线定下来。
    *
    * 这里**无条件**跟随探测结果（不像 `onNetworkChanged` 只在有会话时切）——
@@ -155,30 +175,44 @@ export class RouteEngine {
    */
   private static async onNetworkChanged(generation: number): Promise<void> {
     CampusProbe.invalidate();
-    // 断网启动时 onNetworkChanged 也会被 netLost 触发：那时不探测、不补登，
-    // 更不能在无网的 CAS 上留下失败冷却，拖慢真正联网后的恢复。
+    // 断网时：不探测、不补登、不在无网的 CAS 上留下失败冷却。
+    // ⚠️ 这里**不**清 changePending —— 断网本身是一次变化，后面联网还要靠它恢复。
     const online: boolean = RouteEngine.isOnline();
-    const justBack: boolean = online && !RouteEngine.lastOnline;
-    RouteEngine.lastOnline = online;
     if (!online) {
       return;
     }
-    if (justBack) {
+    // 「需要恢复」= 事件到达时采样到的身份变化（netId / bearer / 在线态）。
+    // 由 notePlatformNetworkEvent 在 1.5s 去抖之前粘住，这里消费掉。
+    // 覆盖三种场景：无→有、有→无再恢复、Wi-Fi ↔ 蜂窝（全程有网但 netId/bearer 变）。
+    const needRecovery: boolean = RouteEngine.changePending;
+    RouteEngine.changePending = false;
+
+    if (needRecovery) {
       /**
-       * 先恢复再广播：旧实现在补登之前就写 networkBackTick，错误页自动重试时
-       * 当前路线的会话往往还没回来，于是「联网了仍然全部加载失败」。
-       * force=true 跳过冷却；主动退出/无保存凭据时门卫会直接返回 false。
+       * 先恢复再广播：错误页自动重试时当前路线的会话必须已经回来，
+       * 否则「联网了仍然全部加载失败」。force=true 跳过冷却；主动退出/
+       * 无保存凭据时门卫会直接返回 false。
+       *
+       * 恢复顺序对齐上游 `internalRecoverSession`：
+       * ① 先把「活会话所在的那条路」找回来（同步、无请求）；
+       * ② 再对这条活路做校验/补登，而不是对偶然钉错的空路补登。
        */
+      RouteEngine.ensureSessionRoute();
       const currentAtRecovery: ConnectionMode = TokenStore.getConnectionMode();
       const recovered: boolean = await SessionGuard.ensure(currentAtRecovery, true);
       if (generation !== RouteEngine.changeGeneration) {
         return;
       }
-      Logger.info('网络恢复，路线 ' + currentAtRecovery +
+      Logger.info('网络已变化（身份切换或恢复），路线 ' + currentAtRecovery +
         (recovered ? ' 会话已就绪' : ' 仍需要用户重新登录'));
       AppStorage.setOrCreate<number>(NETWORK_BACK_TICK_KEY, Date.now());
-      Logger.info('网络已恢复，通知错误页自动重试');
+      Logger.info('网络变化已通知错误页自动重试');
     }
+
+    // 🔴 显式策略也要做上面的会话恢复：换网后 WebVPN 网关 Cookie 失效、
+    // CAS 会话过期与用户选的路线策略无关，原来这里直接 return 导致
+    // 「选了固定 WebVPN 后换网就再也恢复不了，只能手动退出重登」。
+    // 下面这段「探测 + 切路」才属于 AUTO 专有。
     if (TokenStore.getRoutePolicy() !== RoutePolicy.AUTO) {
       return;
     }
@@ -197,9 +231,13 @@ export class RouteEngine {
       Logger.info('网络变化后自动切换路线 ' + current + ' → ' + target);
       return;
     }
-    // 两条路都没会话 = 还没登录过（登录页会自己处理），这里不抢跑，
-    // 否则用户的输入与静默补登会各自跑一遍 CAS。
-    if (!TokenStore.hasLocalSession(current)) {
+    // 🔴 修掉「当前路没会话就不补目标路」的死结：
+    // 校内登录只认证 DIRECT（见 loginRoutes），切到蜂窝后目标 WebVPN 槽为空，
+    // 此时 current(DIRECT) 往往也因为网络不通正准备被清 —— 旧代码在这里 return，
+    // 静默补登永远不会执行。改为：当前路没会话时**先借回另一条活路**再判，
+    // 两条都确实没会话（= 从未登录）才交给登录页处理。
+    RouteEngine.ensureSessionRoute();
+    if (!TokenStore.hasLocalSession(current) && !TokenStore.hasLocalSession(target)) {
       return;
     }
     // 目标路线没有会话：后台静默补一次，成功才切。
@@ -214,10 +252,45 @@ export class RouteEngine {
   }
 
   /**
+   * 平台网络事件到达瞬间调用（在去抖之前）。
+   *
+   * 做两件事，顺序不能反：
+   * 1. 同步采样「此刻」的默认网络身份（netId + bearerTypes），与上次比较。
+   *    只要 netId 从 0 变非 0、非 0 变 0、或两个非 0 值不同、或承载类型变了，
+   *    就置 `changePending = true` 粘住 —— 这个标志不会被后续去抖吞掉。
+   * 2. 再走去抖入口。
+   *
+   * 官方依据（《应用网络重连》）：有网→无网触发 netLost，无网→有网触发
+   * netCapabilitiesChange，**网络类型切换同时触发 netLost 和 netCapabilitiesChange**。
+   * 所以 Wi-Fi ↔ 蜂窝一定会有事件到达；能否识别取决于我们比较 netId/bearer，
+   * 而不是只看 isOnline() 这个布尔。
+   */
+  static notePlatformNetworkEvent(): void {
+    const netId: number = RouteEngine.currentNetId();
+    const bearer: string = RouteEngine.currentBearer();
+    const online: boolean = netId !== 0;
+    const idChanged: boolean = netId !== RouteEngine.lastNetId;
+    const bearerChanged: boolean = bearer.length > 0 &&
+      RouteEngine.lastBearer.length > 0 && bearer !== RouteEngine.lastBearer;
+    if (idChanged || bearerChanged || online !== RouteEngine.lastOnline) {
+      RouteEngine.changePending = true;
+      Logger.info('网络身份变化：netId ' + RouteEngine.lastNetId + ' → ' + netId +
+        '，bearer ' + RouteEngine.lastBearer + ' → ' + bearer);
+    }
+    RouteEngine.lastNetId = netId;
+    RouteEngine.lastBearer = bearer;
+    RouteEngine.lastOnline = online;
+    RouteEngine.notifyNetworkChanged();
+  }
+
+  /**
    * 网络变化事件的**去抖**入口。
    *
    * 换网通常是一串事件（netLost + netCapabilitiesChange + netAvailable 连着来），
    * 不去抖就是连着探好几次网关。1.5 秒内合并成最后一次。
+   *
+   * ⚠️ 这里不再负责判定「是否换网」——身份采样已在 `notePlatformNetworkEvent`
+   * 事件到达瞬间完成并粘在 `changePending` 上。本方法只负责合并对账时机。
    */
   static notifyNetworkChanged(): void {
     if (RouteEngine.changeTimer >= 0) {
@@ -330,11 +403,36 @@ export class RouteEngine {
    * 「校外但联网」和「完全断网」两种情况下都返回 OFF_CAMPUS。
    */
   private static isOnline(): boolean {
+    return RouteEngine.currentNetId() !== 0;
+  }
+
+  /**
+   * 当前默认网络的句柄 id；无网返回 0（官方约定）。
+   *
+   * 异常时返回 -1：`-1` 既不等于 0（不误判为断网），也不等于任何真实 netId，
+   * 保证下一次真实采样一定能被 `idChanged` 识别到。
+   */
+  private static currentNetId(): number {
     try {
-      return connection.getDefaultNetSync().netId !== 0;
+      return connection.getDefaultNetSync().netId;
     } catch (error) {
-      // 权限/系统异常时按在线处理，避免把真实的网络恢复误判掉
-      return true;
+      return -1;
+    }
+  }
+
+  /** 当前默认网络的承载类型签名（NetBearType 值升序拼接）；异常返回空串。 */
+  private static currentBearer(): string {
+    try {
+      const netId: number = RouteEngine.currentNetId();
+      if (netId === 0) {
+        return '';
+      }
+      const caps = connection.getNetCapabilitiesSync(connection.getDefaultNetSync());
+      const types: number[] = caps.bearerTypes.map((value: connection.NetBearType): number => value);
+      types.sort((a: number, b: number): number => a - b);
+      return types.join(',');
+    } catch (error) {
+      return '';
     }
   }
 

@@ -25,10 +25,6 @@ export interface CardPayload {
   updatedAt: string;
   /** 最近一场考试的 JSON 串（考试卡用）。 */
   examJson: string;
-  /** 本学期成绩概览的 JSON 串（成绩卡用）。 */
-  gradeJson: string;
-  /** 空闲教室的 JSON 串（教室卡用）。 */
-  classroomJson: string;
   /** 周课表（一整周七天）的 JSON 串（周课表卡用）。 */
   weekViewJson: string;
   /** 日课表（某一天全天）的 JSON 串（日课表卡用）。 */
@@ -87,11 +83,9 @@ const KEY_TODAY: string = 'card_today';
 /** 今天有几节课、下一节是什么等「今日摘要」。 */
 const KEY_TODAY_SUMMARY: string = 'card_today_summary';
 
-/* ---- 学业三件套（考试 / 成绩 / 空闲教室）各自的快照 ---- */
+/* ---- 各功能卡各自的快照 ---- */
 
 const KEY_EXAM: string = 'card_exam';
-const KEY_GRADE: string = 'card_grade';
-const KEY_CLASSROOM: string = 'card_classroom';
 const KEY_WEEK_VIEW: string = 'card_week_view';
 const KEY_DAY_VIEW: string = 'card_day_view';
 
@@ -165,30 +159,6 @@ export interface CardExam {
   courseName: string;
   /** 例如 `J3-101 · 座位 12` */
   placeText: string;
-  ready: boolean;
-}
-
-/** 成绩卡片数据（1×2）。 */
-export interface CardGrade {
-  /** 例如 `2025-2026学年秋季学期` */
-  termName: string;
-  /** 例如 `3.72`，没有成绩时为 `—` */
-  gpa: string;
-  /** 例如 `已修 18.5 学分` */
-  credit: string;
-  /** 例如 `最高分：高等数学A 96` */
-  bestText: string;
-  ready: boolean;
-}
-
-/** 空闲教室卡片数据（1×2）。 */
-export interface CardClassroom {
-  /** 例如 `今天 · 10月15日` */
-  dateText: string;
-  /** 例如 `J3-101` */
-  roomText: string;
-  /** 例如 `空闲 3 间 · 主楼 J3` */
-  summary: string;
   ready: boolean;
 }
 
@@ -332,39 +302,6 @@ export class CardCache {
     CardCache.save(context, KEY_EXAM, exam, '考试');
   }
 
-  /** 写成绩概览（GradePage 拉完后调用）。 */
-  static saveGrade(context: common.Context, grade: CardGrade): void {
-    CardCache.save(context, KEY_GRADE, grade, '成绩');
-  }
-
-  /** 写空闲教室（ClassroomPage 查询成功后调用）。 */
-  static saveClassroom(context: common.Context, room: CardClassroom): void {
-    CardCache.save(context, KEY_CLASSROOM, room, '空闲教室');
-  }
-
-  /**
-   * 清掉空闲教室快照。
-   *
-   * 「空闲教室」本质是**某一次查询的结果**，跨天就失效 ——
-   * 第二天还挂着昨天的「今天 · 11月15日 / 空闲 144 间」，比空着更误导。
-   * 所以过夜后直接清空，让卡片回到「打开 App 查询空闲教室」的空态。
-   */
-  static clearClassroom(context: common.Context): void {
-    const store = CardCache.store(context);
-    if (store === null) {
-      return;
-    }
-    try {
-      store.deleteSync(KEY_CLASSROOM);
-      store.flush();
-      logInfo('已清除过期的空闲教室缓存');
-    } catch (error) {
-      logWarn('清除空闲教室缓存失败：' + (error as Error).message);
-      return;
-    }
-    CardCache.pushAll(context);
-  }
-
   /** 写周课表卡数据（一整周七天）。 */
   static saveWeekView(context: common.Context, view: CardWeekView, push: boolean = true): void {
     CardCache.save(context, KEY_WEEK_VIEW, view, '周课表', push);
@@ -415,8 +352,6 @@ export class CardCache {
     CardCache.invalidate(context);
     const today = CardCache.loadToday(context);
     const exam = CardCache.loadExam(context);
-    const grade = CardCache.loadGrade(context);
-    const room = CardCache.loadClassroom(context);
     const weekView = CardCache.loadWeekView(context);
     const dayView = CardCache.loadDayView(context);
     const payload: CardPayload = {
@@ -424,8 +359,6 @@ export class CardCache {
       weekLabel: CardCache.weekLabel(context),
       updatedAt: CardCache.updatedAt(context),
       examJson: exam === null ? '' : JSON.stringify(exam),
-      gradeJson: grade === null ? '' : JSON.stringify(grade),
-      classroomJson: room === null ? '' : JSON.stringify(room),
       weekViewJson: weekView === null ? '' : JSON.stringify(weekView),
       dayViewJson: dayView === null ? '' : JSON.stringify(dayView),
       darkMode: (CardCache.darkHint !== null ? CardCache.darkHint : CardCache.isDarkMode(context))
@@ -712,21 +645,11 @@ export class CardCache {
     return CardCache.text(context, KEY_TODAY);
   }
 
-  /* ------------------------- 三件套读取 ------------------------- */
+  /* ------------------------- 功能卡读取 ------------------------- */
 
   /** 最近一场考试；没有缓存时返回 null。 */
   static loadExam(context: common.Context): CardExam | null {
     return CardCache.read<CardExam>(context, KEY_EXAM);
-  }
-
-  /** 成绩概览；没有缓存时返回 null。 */
-  static loadGrade(context: common.Context): CardGrade | null {
-    return CardCache.read<CardGrade>(context, KEY_GRADE);
-  }
-
-  /** 空闲教室；没有缓存时返回 null。 */
-  static loadClassroom(context: common.Context): CardClassroom | null {
-    return CardCache.read<CardClassroom>(context, KEY_CLASSROOM);
   }
 
   /** 周课表卡；没有缓存时返回 null。 */

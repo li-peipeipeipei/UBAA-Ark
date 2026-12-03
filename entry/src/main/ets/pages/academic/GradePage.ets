@@ -1,7 +1,5 @@
 import { LoadState } from '../../common/AppRouter';
 import { OfflineCache, OfflineKey, offlineNote } from '../../common/OfflineCache';
-import { CardCache, CardGrade } from '../../common/CardCache';
-import { GlobalContext } from '../../common/GlobalContext';
 import { GradeStatistics, calculateGradeStatistics, formatGradePoint, formatNumber } from '../../common/GradeStats';
 import { Logger } from '../../common/Logger';
 import { Toast } from '../../common/Toast';
@@ -189,7 +187,6 @@ export struct GradePage {
       this.loadState = LoadState.ERROR;
       Logger.error('成绩加载失败：' + (error as Error).message);
     }
-    this.pushToCards();
   }
 
   /** 选学期：优先本地记住的 → 上游标记 selected 的 → 第一个。 */
@@ -312,49 +309,9 @@ export struct GradePage {
     const seq: number = this.termSeq + 1;
     this.termSeq = seq;
     this.loadCurrentTerm(seq)
-      .then(() => {
-        // 只有最后一次切换才写桌面卡片，避免连点时用半路的数据覆盖
-        if (seq === this.termSeq) {
-          this.pushToCards();
-        }
-      })
       .catch((error: Error) => {
         Logger.warn('切换学期后拉取成绩失败：' + error.message);
       });
-  }
-
-  /**
-   * 把本学期概览写进桌面卡片缓存（平均绩点 / 已修学分 / 最高分课程）。
-   *
-   * 与课表卡同样的道理：卡片进程不能联网，只能读主应用写好的快照（见 `CardCache`）。
-   */
-  private pushToCards(): void {
-    try {
-      const stats: GradeStatistics = calculateGradeStatistics(this.grades);
-      // 最高分：按 XSZCJ（显示分数）取最大值，取不到数字就跳过
-      let bestText: string = '';
-      let bestScore: number = -1;
-      for (let i = 0; i < this.grades.length; i++) {
-        const item: Grade = this.grades[i];
-        const value: number = parseFloat(this.score(item));
-        if (Number.isNaN(value) || value <= bestScore) {
-          continue;
-        }
-        bestScore = value;
-        bestText = this.score(item) + ' · ' + this.courseName(item);
-      }
-      const snapshot: CardGrade = {
-        termName: this.termName,
-        gpa: stats.gpa !== null ? formatGradePoint(stats.gpa) : '—',
-        credit: stats.totalCredits > 0 ? ('已修 ' + formatNumber(stats.totalCredits) + ' 学分') : '',
-        bestText: bestText.length > 0 ? ('最高分 ' + bestText) : '',
-        ready: true
-      };
-      Logger.info('写入成绩卡片：GPA ' + snapshot.gpa + ' · ' + snapshot.credit);
-      CardCache.saveGrade(GlobalContext.getContext(), snapshot);
-    } catch (error) {
-      Logger.warn('写入成绩卡片缓存失败：' + (error as Error).message);
-    }
   }
 
   /* ------------------------------ 取值 ------------------------------ */

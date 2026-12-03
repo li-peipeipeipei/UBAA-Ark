@@ -616,11 +616,17 @@ export class LocalAcademicService {
       if (courseName.length === 0) {
         continue;
       }
+      // 上游 examDate 形如 "2027-01-04 00:00:00"，末尾的 00:00:00 是零点占位，
+      // 不是真实考试时段（真实时段在 startTime/endTime）。页面 dateOf() 会把整串
+      // 显示出来，末尾 "00:00:00" 就被当成考试时间的错误来源。这里只保留日期。
+      const rawDate = textOf(item.examDate);
+      const spaceAt = rawDate.indexOf(' ');
+      const examDate = spaceAt > 0 ? rawDate.substring(0, spaceAt) : rawDate;
       out.push({
         courseName: courseName,
         courseNo: textOf(item.courseNo),
         examTimeDescription: textOf(item.examTimeDescription),
-        examDate: textOf(item.examDate),
+        examDate: examDate,
         startTime: textOf(item.startTime),
         endTime: textOf(item.endTime),
         examPlace: textOf(item.examPlace),

@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { CardCache, CardClassroom, CardDayView, CardToday, CardWeekView } from './CardCache';
+import { CardCache, CardDayView, CardToday, CardWeekView } from './CardCache';
 import { CardDataBuilder } from './CardDataBuilder';
 import { DateUtil } from './DateUtil';
 import { ScheduleCache } from '../network/ScheduleCache';
@@ -30,9 +30,6 @@ export class CardRefresher {
     try {
       const termCode: string = ScheduleCache.loadTermCode();
       const weeks: Week[] = ScheduleCache.loadWeeks();
-
-      // 空闲教室的过期判定与课表缓存无关，先单独处理 —— 哪怕本地没有课表元信息也要做。
-      CardRefresher.dropStaleClassroom(context);
 
       if (termCode.length === 0 || weeks.length === 0) {
         // 没有课表元信息时不能整个跳过：深浅色切换也会走这里，
@@ -102,30 +99,6 @@ export class CardRefresher {
         used, isCurrentWeek ? '是' : '否');
     } catch (error) {
       hilog.warn(DOMAIN, TAG, '刷新卡片失败：%{public}s', (error as Error).message);
-    }
-  }
-
-  /**
-   * 空闲教室快照跨天即失效。
-   *
-   * 它的文案形如 `今天 · 11月15日` —— 隔天再看，「今天」两个字直接是错的。
-   * 与其改文案粉饰，不如清掉让卡片回到空态（提示用户去 App 里查当天的）。
-   */
-  private static dropStaleClassroom(context: common.Context): void {
-    const room: CardClassroom | null = CardCache.loadClassroom(context);
-    if (room === null) {
-      return;
-    }
-    const m: RegExpMatchArray | null = room.dateText.match(/(\d+)月(\d+)日/);
-    if (m === null) {
-      return;
-    }
-    const now: Date = new Date();
-    const sameDay: boolean =
-      parseInt(m[1], 10) === now.getMonth() + 1 && parseInt(m[2], 10) === now.getDate();
-    if (!sameDay) {
-      hilog.info(DOMAIN, TAG, '空闲教室快照已过期（%{public}s），清除', room.dateText);
-      CardCache.clearClassroom(context);
     }
   }
 

@@ -69,22 +69,6 @@
       "value": "桌面 1×2 小卡：最近一场考试的倒计时、时间与考场"
     },
     {
-      "name": "card_grade_small_name",
-      "value": "本学期成绩"
-    },
-    {
-      "name": "card_grade_small_desc",
-      "value": "桌面 1×2 小卡：平均绩点、已修学分与最高分课程"
-    },
-    {
-      "name": "card_classroom_small_name",
-      "value": "空闲教室"
-    },
-    {
-      "name": "card_classroom_small_desc",
-      "value": "桌面 1×2 小卡：查询日的空闲教室数量与一个具体教室号"
-    },
-    {
       "name": "card_schedule_week_name",
       "value": "周课表"
     },

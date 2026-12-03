@@ -248,6 +248,28 @@ export struct ExamPage {
   }
 
   /**
+   * 真实考试时段。上游 `examDate` 末尾的 `00:00:00` 是零点占位，时段实际在
+   * `startTime`/`endTime`（如 10:20 / 12:20）。个别场次这两字段缺失时，
+   * 从 `examTimeDescription`（形如「2027年01月04日 10:20-12:20(星期一第2场)」）里取。
+   */
+  private timeOf(exam: Exam): string {
+    const start: string = exam.startTime === undefined ? '' : exam.startTime;
+    const end: string = exam.endTime === undefined ? '' : exam.endTime;
+    if (start.length > 0 && end.length > 0) {
+      return start + '-' + end;
+    }
+    if (start.length > 0) {
+      return start;
+    }
+    const desc: string = exam.examTimeDescription === undefined ? '' : exam.examTimeDescription;
+    const matched: RegExpMatchArray | null = desc.match(/(\d{1,2}:\d{2})\s*[-~至]\s*(\d{1,2}:\d{2})/);
+    if (matched !== null) {
+      return matched[1] + '-' + matched[2];
+    }
+    return '';
+  }
+
+  /**
    * 顶部右侧学期切换栏：左为页面标题、右为当前学期胶囊按钮。
    *
    * 点胶囊展开/收起下方竖向学期列表（`termPickerPanel`）。学期名过长时单行省略，
@@ -370,6 +392,12 @@ export struct ExamPage {
           .fontColor(AppColor.textPrimary)
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+        if (this.timeOf(exam).length > 0) {
+          Text(this.timeOf(exam))
+            .fontSize(AppFont.caption)
+            .fontColor(AppColor.brand)
+        }
 
         if (exam.examPlace !== undefined && exam.examPlace.length > 0) {
           Text(exam.examPlace)

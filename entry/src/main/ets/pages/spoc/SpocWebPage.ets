@@ -119,6 +119,13 @@ export struct SpocWebPage {
         try {
           // 重刷当前地址：详情页不重新走 CAS 登录链，避免 token 被二次消费。
           this.controller.refresh();
+          // ⚠️ controller.refresh() 是同步 void，若直接 resolve，PullToRefresh 会在
+          // 同一微任务里把 showSpinner / refreshing 置回 false；ArkUI 按帧渲染
+          // （约 16ms），LoadingProgress 还没绘制就被卸载 —— 下拉有响应、页面也
+          // 刷新了，唯独看不到转圈（真机已见）。等 600ms 保证动画至少可见一帧。
+          await new Promise<void>((resolve: () => void) => {
+            setTimeout(() => { resolve(); }, 600);
+          });
         } catch (error) {
           Logger.warn('SPOC 网页提交：刷新失败 ' + (error as BusinessError).message);
         }
