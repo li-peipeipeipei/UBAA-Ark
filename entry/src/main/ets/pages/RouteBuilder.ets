@@ -38,6 +38,7 @@ import { LibBookReservePage } from './library/LibBookReservePage';
 import { LibBookBookingsPage } from './library/LibBookBookingsPage';
 import { UserInfoPage } from './mine/UserInfoPage';
 import { SettingsPage } from './mine/SettingsPage';
+import { OtherSettingsPage } from './mine/OtherSettingsPage';
 import { AboutPage } from './mine/AboutPage';
 import { IconSwitchPage } from './mine/IconSwitchPage';
 import { PrivacyPage } from './mine/PrivacyPage';
@@ -627,7 +628,7 @@ export function routeBuilder(name: string, param: object, stack: NavPathStack) {
         SettingsPage()
       }
     }
-    .titleBar(destTitleBar('设置'))
+    .titleBar(destTitleBar('连接设置'))
     // HDS 不设 systemBarStyle 时按 SystemBarStyle 默认值 #E5FFFFFF（白）托管状态栏，
     // 页面一下拉/滚动就会被刷回白。官方不建议与 window 接口混用 → 显式托管。
     .systemBarStyle(systemBarStyleFor(currentIsDark()), systemBarStyleFor(currentIsDark()))
@@ -640,6 +641,19 @@ export function routeBuilder(name: string, param: object, stack: NavPathStack) {
     // 目的地透明时采到的是**下层旧页面**，标题栏那一条就会闪一帧上一页的画面
     // （真机实测：转场动画结束时闪一下即消失）。底色压在标题栏之下、内容之上，
     // 既不挡内容穿入标题栏，又保证任何一帧的采样源都是本页自己的底色。
+    .backgroundColor(AppColor.pageBackground)
+  } else if (name === RouteName.OTHER_SETTINGS) {
+    HdsNavDestination() {
+      DestShell({ stack: stack }) {
+        OtherSettingsPage()
+      }
+    }
+    .titleBar(destTitleBar('其他设置'))
+    .systemBarStyle(systemBarStyleFor(currentIsDark()), systemBarStyleFor(currentIsDark()))
+    .onBackPressed(() => {
+      AppRouter.back(stack);
+      return true;
+    })
     .backgroundColor(AppColor.pageBackground)
   } else if (name === RouteName.ABOUT) {
     HdsNavDestination() {

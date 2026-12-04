@@ -12,8 +12,10 @@ import { ImmersiveUtil } from '../common/ImmersiveUtil';
 import { resourceManager } from '@kit.LocalizationKit';
 import { CardCache } from '../common/CardCache';
 import { CardRefresher } from '../common/CardRefresher';
+import { OfflineCache } from '../common/OfflineCache';
 import { IconStore, KEY_APP_ICON_SCHEME } from '../common/IconStore';
 import { Logger } from '../common/Logger';
+import { ThemeStore } from '../common/ThemeStore';
 import { NETWORK_BACK_TICK_KEY, RouteEngine } from '../network/RouteEngine';
 import { TokenStore } from '../network/TokenStore';
 import { KEY_MAIN_TAB_INDEX } from '../common/NavStacks';
@@ -185,6 +187,20 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       Logger.info('首页加载完成');
+      // setColorMode 必须在 loadContent 之后调用（官方约束），此处恢复用户的深色模式偏好。
+      ThemeStore.restoreOnStart(this.context);
+      // 缓存清扫放到首帧之后：只清「一个月没动过」或超出上限的详情页缓存，
+      // 同步 Preferences 读写只有几十条 key，但仍不占首帧路径。
+      setTimeout(() => {
+        try {
+          const dropped: number = OfflineCache.sweep();
+          if (dropped > 0) {
+            Logger.info('缓存清扫：已清理 ' + dropped + ' 条陈旧详情页缓存');
+          }
+        } catch (error) {
+          Logger.warn('缓存清扫失败：' + (error as Error).message);
+        }
+      }, 1500);
     });
 
     // 沉浸式全屏 + 光感基础：内容延伸到状态栏 / 导航条，并做安全区避让
@@ -321,26 +337,9 @@ export default class EntryAbility extends UIAbility {
      *   `buildPayload` 里现取配置），所以这里重算一次再 pushAll。
      */
     const dark: boolean = newColorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
-    // 只有**深浅色真的变了**才重推卡片。`onConfigurationUpdate` 在旋转、折叠屏展开、
-    // 分屏调整、语言切换时都会回调 —— 每次都 pushAll 的话，转场动画期间会同步做
-    // invalidate + 读 9 个 key + 逐张卡跨进程 IPC，就是「转屏卡一下」的来源。
-    const darkChanged: boolean = dark !== CardCache.darkHint;
-    CardCache.darkHint = dark;
-    AppStorage.setOrCreate('isDark', dark);
-    if (!darkChanged) {
-      return;
-    }
-    /**
-     * 无条件重推桌面卡片 —— 不走 `CardRefresher.refresh()`，
-     * 那个方法在「本地没有课表元信息」时会跳过，导致卡片收不到新的 darkMode。
-     * `buildPayload` 里的 darkMode 是现取 `CardCache.darkHint` 的，这里刚设好。
-     */
-    try {
-      CardCache.pushAll(this.context);
-      Logger.info('深浅色=' + (dark ? '深色' : '浅色') + '，桌面卡片已重新推送');
-    } catch (e) {
-      Logger.warn('切换主题后推送卡片失败：' + (e as Error).message);
-    }
+    // 用户固定深浅色时不跟随系统变化；跟随系统时由 ThemeStore 统一同步页面标记
+    // 与桌面卡片（仅在深浅色真的变了时才重推，避免转屏/语言切换时跨进程 IPC 卡顿）。
+    ThemeStore.onSystemConfigChanged(dark, this.context);
   }
 
   onDestroy(): void {

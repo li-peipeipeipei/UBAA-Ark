@@ -101,7 +101,7 @@ export class DateUtil {
     if (days === 0) {
       return '今天';
     }
-    return days.toString() + ' 天后';
+    return days.toString() + '天后';
   }
 
   static weekdayNames(): string[] {

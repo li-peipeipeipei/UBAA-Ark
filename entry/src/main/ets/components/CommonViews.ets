@@ -129,9 +129,24 @@ export struct EmptyView {
 export struct SectionCard {
   title: string = '';
   subtitle: string = '';
+  /** 标题行最右侧的纯文字（如「更新于 15:30:08」），不带箭头、不可点击。
+   *  @Prop 确保父组件的动态值（刷新后的时间）能同步进来；普通成员在组件复用时不刷新。 */
+  @Prop trailingText: string = '';
   showAction: boolean = false;
   actionText: string = '更多';
   onAction: () => void = () => {};
+  /** 卡片圆角。默认 16vp；「我的」页与设置类页面传 cardRadiusLarge 与顶部身份卡同款。 */
+  radius: number = AppSize.cardRadius;
+  /**
+   * 紧致内边距：标题与内容、内容与卡片底部之间的留白更小。
+   * 「我的」页与设置类页面统一使用，避免标题下方和卡片底部出现大块空白。
+   */
+  compact: boolean = false;
+  /**
+   * 单独覆盖卡片底部留白。-1 = 跟随 compact（8vp）；
+   * 底部是纯文字说明而非分栏条目时传 AppSize.cardPadding 恢复 16vp。
+   */
+  bottomPadding: number = -1;
 
   @Builder
   emptyContent() {
@@ -140,7 +155,7 @@ export struct SectionCard {
   @BuilderParam content: () => void = this.emptyContent;
 
   build() {
-    Column({ space: AppSize.gap }) {
+    Column({ space: this.compact ? 4 : AppSize.gap }) {
       if (this.title.length > 0) {
         Row() {
           Column({ space: 2 }) {
@@ -156,6 +171,12 @@ export struct SectionCard {
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
+
+          if (this.trailingText.length > 0) {
+            Text(this.trailingText)
+              .fontSize(AppFont.caption)
+              .fontColor(AppColor.textTertiary)
+          }
 
           if (this.showAction) {
             Row({ space: 2 }) {
@@ -177,10 +198,15 @@ export struct SectionCard {
       this.content()
     }
     .width('100%')
-    .padding(AppSize.cardPadding)
+    .padding({
+      top: AppSize.cardPadding,
+      bottom: this.bottomPadding >= 0 ? this.bottomPadding : (this.compact ? 8 : AppSize.cardPadding),
+      left: AppSize.cardPadding,
+      right: AppSize.cardPadding
+    })
     .alignItems(HorizontalAlign.Start)
     .backgroundColor(AppColor.surface)
-    .borderRadius(AppSize.cardRadius)
+    .borderRadius(this.radius)
   }
 }
 

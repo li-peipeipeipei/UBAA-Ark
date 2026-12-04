@@ -249,6 +249,17 @@ export class LocalIhomeService {
   /** 正在进行的 token 换取（并发调用共享同一个 Promise，不重复走跳转链）。 */
   private static authPromise: Promise<string> | null = null;
 
+  /**
+   * 清掉进程内的 iHome 会话态。
+   *
+   * 换账号 / 退出登录 / 清缓存时必须调：token 是按账号换发的，残留会让新账号
+   * 用旧 token 请求；`authPromise` 在途时也要清掉，避免旧的换取结果回写覆盖。
+   */
+  static reset(): void {
+    LocalIhomeService.token = '';
+    LocalIhomeService.authPromise = null;
+  }
+
   /* ------------------------------ 五个视图 ------------------------------ */
 
   /**

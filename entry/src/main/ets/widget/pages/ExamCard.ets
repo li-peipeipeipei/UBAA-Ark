@@ -105,63 +105,63 @@ struct ExamCard {
       if (this.exam === null) {
         this.emptyView()
       } else {
+        // 合规重排：所有水平元素落在 12vp 安全边距内，不用负 margin 出框
+        // （出框内容会被系统圆角裁剪，真机上看不到任何变化）
         Row() {
-          Text('考试安排')
-            .fontSize(13)
+          Text(this.exam?.dateText ?? '')
+            .fontSize(11)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .margin({ top: -2 })
             .layoutWeight(1)
-          Text(this.exam?.countdown ?? '')
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.brand'))
+          Text(this.exam?.timeText ?? '')
+            .fontSize(10)
+            .fontColor($r('app.color.text_tertiary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .margin({ top: -2 })
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
-
-        Row({ space: 10 }) {
-          // 倒计时数字做成视觉锚点：一眼看到「还剩几天」
-          Column({ space: 0 }) {
-            Text(this.exam?.dateText ?? '')
-              .fontSize(11)
-              .fontWeight(FontWeight.Bold)
-              .fontColor($r('app.color.text_primary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(this.exam?.timeText ?? '')
-              .fontSize(9)
-              .fontColor($r('app.color.text_tertiary'))
-              .maxLines(1)
-          }
-          .width(64)
-          .alignItems(HorizontalAlign.Start)
-
-          Column({ space: 2 }) {
+        .margin({ bottom: 2 })
+        Column({ space: 2 }) {
+          Row() {
             Text(this.exam?.courseName ?? '')
-              .fontSize(14)
+              .fontSize(11)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.text_primary'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
-            Text(this.exam?.placeText ?? '')
-              .fontSize(10)
-              .fontColor($r('app.color.text_secondary'))
+              .margin({ top: 1 })
+              .layoutWeight(1)
+            Text(this.exam?.countdown ?? '')
+              .fontSize(11)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.brand'))
               .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
+              .margin({ top: 1 })
+              .constraintSize({ minWidth: 36 })
+              .textAlign(TextAlign.End)
           }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          Text(this.exam?.placeText ?? '')
+            .fontSize(10)
+            .fontColor($r('app.color.text_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+            .margin({ top: 2 })
         }
         .width('100%')
-        .alignItems(VerticalAlign.Center)
-        .margin({ top: 4 })
+        .alignItems(HorizontalAlign.Start)
       }
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .padding({ left: 9, right: 12, top: 10, bottom: 10 })
     .justifyContent(FlexAlign.Center)
     .backgroundColor($r('app.color.surface'))
     .onClick(() => {

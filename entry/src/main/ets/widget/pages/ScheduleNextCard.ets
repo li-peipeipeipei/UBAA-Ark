@@ -181,6 +181,7 @@ struct ScheduleNextCard {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
         // 地点（用户要求：课程名与教室都加粗）
+        // 负右外边距把显示范围向右扩展一点，教室名更长时少被省略号截断。
         Text(this.today?.next?.place ?? '')
           .fontSize(12)
           .fontWeight(FontWeight.Bold)
@@ -189,6 +190,7 @@ struct ScheduleNextCard {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
+          .margin({ right: -8 })
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)

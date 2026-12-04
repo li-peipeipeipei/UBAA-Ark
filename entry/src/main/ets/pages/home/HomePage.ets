@@ -1025,7 +1025,7 @@ export struct HomePage {
     }
     .width('100%')
     .padding(AppSize.cardPadding)
-    .borderRadius(AppSize.cardRadius)
+    .borderRadius(AppSize.cardRadiusLarge)
     .linearGradient({
       angle: 135,
       colors: [
@@ -1464,6 +1464,7 @@ export struct HomePage {
   @Builder
   todaySection() {
     SectionCard({
+      radius: AppSize.cardRadiusLarge,
       title: '今日课程',
       // 状态提示只在卡内写一次：无课 / 已完成时副标题留空，
       // 否则会出现「今天没有课」+「今天没有课程安排」这类重复（完成态同理）。
@@ -1524,6 +1525,7 @@ export struct HomePage {
   @Builder
   recentSection() {
     SectionCard({
+      radius: AppSize.cardRadiusLarge,
       title: '最近使用',
       showAction: false
     }) {
@@ -1687,6 +1689,7 @@ export struct HomePage {
   @Builder
   todoSection() {
     SectionCard({
+      radius: AppSize.cardRadiusLarge,
       title: '待办',
       subtitle: this.todos.length > 0 ?
         this.todos.length.toString() + ' 项待完成' : '暂无待办',

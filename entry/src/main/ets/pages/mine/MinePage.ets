@@ -1,5 +1,7 @@
+import { common, OpenLinkOptions } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { AppRouter, RouteName } from '../../common/AppRouter';
-import { AppConfig, ConnectionMode, RoutePolicy, connectionModeName } from '../../common/AppConfig';
+import { AppConfig } from '../../common/AppConfig';
 import { Logger } from '../../common/Logger';
 import { StartupPrefetch } from '../../common/StartupPrefetch';
 import { Toast } from '../../common/Toast';
@@ -87,7 +89,9 @@ export struct MinePage {
   }
 
   private async loadMetrics(force: boolean = false): Promise<void> {
-    if (this.metricsLoading) {
+    // 用户显式下拉 / 点重试（force）必须穿透防重入，否则会遇到「拉了但没反应」；
+    // 只在自动加载（force=false）且已在途时收敛。force 并发时后到的结果覆盖先到的。
+    if (this.metricsLoading && !force) {
       return;
     }
     this.metricsLoading = true;
@@ -171,8 +175,11 @@ export struct MinePage {
   @Builder
   metricsCard() {
     SectionCard({
+      compact: true,
+      radius: AppSize.cardRadiusLarge,
       title: '校园账户',
-      subtitle: this.metrics === null ?
+      // 「更新于 …」挪到标题行最右侧（纯文字），不再占标题下方一行。
+      trailingText: this.metrics === null ?
         (this.metricsLoading ? '正在读取…' : '余额与待办概览') :
         '更新于 ' + new Date(this.metrics.fetchedAt).toTimeString().substring(0, 5),
       showAction: false
@@ -259,8 +266,14 @@ export struct MinePage {
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
+
+      // 与下方菜单入口同规格的右箭头（14vp），整张蓝卡都是个人资料入口。
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(14)
+        .fontColor([Color.White])
     }
     .width('100%')
+    .alignItems(VerticalAlign.Center)
     .padding(AppSize.cardPadding)
     .borderRadius(AppSize.cardRadiusLarge)
     .linearGradient({
@@ -274,24 +287,13 @@ export struct MinePage {
     // 下层不动」，缩放时四周会露出约 7.5vp 的下层内容 —— 这张蓝卡的顶部就是
     // 用户看到的「蓝色一条」，藏掉后露出的是本页底色，与新页面同色看不出来。
     .opacity(this.pushVeil ? 0 : 1)
-  }
-
-  /**
-   * 连接设置一行的摘要。
-   *
-   * 自动策略下写「自动 · 当前 <实际路线>」—— 只写「自动」用户不知道现在走的哪条，
-   * 真出了问题无从判断。
-   */
-  private connectionSummary(): string {
-    const policy: RoutePolicy = TokenStore.getRoutePolicy();
-    if (policy !== RoutePolicy.AUTO) {
-      return '当前：' + connectionModeName(TokenStore.getConnectionMode());
-    }
-    return '自动 · 当前' + connectionModeName(TokenStore.getConnectionMode());
+    .onClick(() => {
+      this.openRoute(RouteName.USER_INFO);
+    })
   }
 
   @Builder
-  menuRow(title: string, subtitle: string, symbol: Resource, onClick: () => void) {
+  menuRow(title: string, symbol: Resource, onClick: () => void) {
     Row({ space: AppSize.gap }) {
       Column() {
         SymbolGlyph(symbol)
@@ -304,25 +306,19 @@ export struct MinePage {
       .backgroundColor(AppColor.brand)
       .justifyContent(FlexAlign.Center)
 
-      Column({ space: 2 }) {
-        Text(title)
-          .fontSize(AppFont.body)
-          .fontColor(AppColor.textPrimary)
-        Text(subtitle)
-          .fontSize(AppFont.caption)
-          .fontColor(AppColor.textTertiary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
+      Text(title)
+        .fontSize(AppFont.body)
+        .fontColor(AppColor.textPrimary)
+        .layoutWeight(1)
 
       SymbolGlyph($r('sys.symbol.chevron_right'))
         .fontSize(14)
         .fontColor([AppColor.textTertiary])
     }
     .width('100%')
-    .padding({ top: 10, bottom: 10 })
+    .height(50)
+    .padding({ left: 0, right: 0 })
+    .alignItems(VerticalAlign.Center)
     .onClick(() => {
       onClick();
     })
@@ -335,7 +331,7 @@ export struct MinePage {
    * 自绘图标必须用 `Image` + `fillColor` 才能染成白色。
    */
   @Builder
-  menuRowImage(title: string, subtitle: string, icon: Resource, onClick: () => void) {
+  menuRowImage(title: string, icon: Resource, onClick: () => void) {
     Row({ space: AppSize.gap }) {
       Column() {
         Image(icon)
@@ -350,25 +346,18 @@ export struct MinePage {
       .backgroundColor(AppColor.brand)
       .justifyContent(FlexAlign.Center)
 
-      Column({ space: 2 }) {
-        Text(title)
-          .fontSize(AppFont.body)
-          .fontColor(AppColor.textPrimary)
-        Text(subtitle)
-          .fontSize(AppFont.caption)
-          .fontColor(AppColor.textTertiary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
+      Text(title)
+        .fontSize(AppFont.body)
+        .fontColor(AppColor.textPrimary)
+        .layoutWeight(1)
 
       SymbolGlyph($r('sys.symbol.chevron_right'))
         .fontSize(14)
         .fontColor([AppColor.textTertiary])
     }
     .width('100%')
-    .padding({ top: 10, bottom: 10 })
+    .height(50)
+    .alignItems(VerticalAlign.Center)
     .onClick(() => {
       onClick();
     })
@@ -379,7 +368,7 @@ export struct MinePage {
    * 用于「切换图标」入口 —— 让用户一眼看到现在用的是哪套图标。
    */
   @Builder
-  menuRowIconPreview(title: string, subtitle: string, icon: Resource, onClick: () => void) {
+  menuRowIconPreview(title: string, icon: Resource, onClick: () => void) {
     Row({ space: AppSize.gap }) {
       Column() {
         Image(icon)
@@ -392,25 +381,18 @@ export struct MinePage {
       .width(34)
       .height(34)
 
-      Column({ space: 2 }) {
-        Text(title)
-          .fontSize(AppFont.body)
-          .fontColor(AppColor.textPrimary)
-        Text(subtitle)
-          .fontSize(AppFont.caption)
-          .fontColor(AppColor.textTertiary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
+      Text(title)
+        .fontSize(AppFont.body)
+        .fontColor(AppColor.textPrimary)
+        .layoutWeight(1)
 
       SymbolGlyph($r('sys.symbol.chevron_right'))
         .fontSize(14)
         .fontColor([AppColor.textTertiary])
     }
     .width('100%')
-    .padding({ top: 10, bottom: 10 })
+    .height(50)
+    .alignItems(VerticalAlign.Center)
     .onClick(() => {
       onClick();
     })
@@ -481,39 +463,29 @@ export struct MinePage {
     return isTwoPane(this.bp);
   }
 
-  /** 「账户」分组（个人资料 / 连接设置）。单列与两栏共用。 */
+  /** 「设置」分组（切换图标 / 连接设置 / 其他设置 / 关于 UBAA）。单列与两栏共用。 */
   @Builder
-  accountSection() {
-    SectionCard({ title: '账户', subtitle: '学籍与连接配置' }) {
-      Column() {
-        this.menuRow('个人资料', '查看学籍信息与联系方式', $r('sys.symbol.person'), () => {
-          this.openRoute(RouteName.USER_INFO);
-        })
-        Divider().color(AppColor.divider).strokeWidth(0.5)
-        this.menuRowImage('连接设置', this.connectionSummary(),
-          $r('app.media.ic_connection'), () => {
-            this.openRoute(RouteName.SETTINGS);
-          })
-      }
-      .width('100%')
-    }
-  }
-
-  /** 「关于」分组（切换图标 / 关于 UBAA）。单列与两栏共用。 */
-  @Builder
-  aboutSection() {
-    SectionCard({ title: '关于', subtitle: '版本与开源信息' }) {
+  settingsSection() {
+    SectionCard({ compact: true, radius: AppSize.cardRadiusLarge, title: '设置' }) {
       Column() {
         // 前置图标 = 当前正在使用的图标方案（严格跟随，与系统深浅色无关）。
         this.menuRowIconPreview(
           '切换图标',
-          '当前：' + IconStore.displayName(this.currentIcon),
           IconStore.displayIcon(this.currentIcon),
           () => {
             this.openRoute(RouteName.ICON_SWITCH);
           })
         Divider().color(AppColor.divider).strokeWidth(0.5)
-        this.menuRow('关于 UBAA', '版本 ' + AppConfig.APP_VERSION, $r('sys.symbol.info_circle'), () => {
+
+        this.menuRowImage('连接设置', $r('app.media.ic_connection'), () => {
+          this.openRoute(RouteName.SETTINGS);
+        })
+        Divider().color(AppColor.divider).strokeWidth(0.5)
+        this.menuRow('其他设置', $r('sys.symbol.gearshape'), () => {
+          this.openRoute(RouteName.OTHER_SETTINGS);
+        })
+        Divider().color(AppColor.divider).strokeWidth(0.5)
+        this.menuRow('关于 UBAA Ark', $r('sys.symbol.info_circle'), () => {
           this.openRoute(RouteName.ABOUT);
         })
       }
@@ -521,17 +493,52 @@ export struct MinePage {
     }
   }
 
+  /** 打开工信部备案管理系统（备案号公示要求：编号可点击跳转供公众查询核对）。 */
+  private openBeianSite(): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const options: OpenLinkOptions = { appLinkingOnly: false };
+    try {
+      context.openLink(AppConfig.BEIAN_URL, options)
+        .then(() => {
+          // 已跳转到系统浏览器
+        })
+        .catch((err: BusinessError) => {
+          Logger.warn(`打开备案系统失败：code=${err.code}, message=${err.message}`);
+        });
+    } catch (e) {
+      const err = e as BusinessError;
+      Logger.warn(`打开备案系统异常：code=${err.code}, message=${err.message}`);
+    }
+  }
+
+  /**
+   * 退出登录 + 备案号公示。
+   * 备案号居中置于退出登录下方，蓝色可点击，跳转工信部备案管理系统。
+   */
   @Builder
-  logoutButton() {
-    Button('退出登录')
-      .width('100%')
-      .height(48)
-      .fontSize(AppFont.subtitle)
-      .fontColor(AppColor.danger)
-      .backgroundColor(AppColor.surface)
-      .onClick(() => {
-        this.doLogout();
-      })
+  logoutAndBeianBlock() {
+    Column({ space: 4 }) {
+      Button('退出登录')
+        .width('100%')
+        .height(48)
+        .fontSize(AppFont.subtitle)
+        .fontColor(AppColor.danger)
+        .backgroundColor(AppColor.surface)
+        .onClick(() => {
+          this.doLogout();
+        })
+
+      Text(AppConfig.ICP_FILING_NUMBER)
+        .fontSize(AppFont.caption)
+        .fontColor(AppColor.brand)
+        .textAlign(TextAlign.Center)
+        .width('100%')
+        .padding({ top: 6, bottom: 6 })
+        .onClick(() => {
+          this.openBeianSite();
+        })
+    }
+    .width('100%')
   }
 
   /** 原页面内容。下拉刷新由外层 `build()` 的 PullToRefresh 提供。 */
@@ -555,9 +562,8 @@ export struct MinePage {
             .alignItems(HorizontalAlign.Start)
 
             Column({ space: AppSize.gapLarge }) {
-              this.accountSection()
-              this.aboutSection()
-              this.logoutButton()
+              this.settingsSection()
+              this.logoutAndBeianBlock()
             }
             .layoutWeight(1)
             .alignItems(HorizontalAlign.Start)
@@ -567,9 +573,8 @@ export struct MinePage {
         } else {
           this.profileCard()
           this.metricsCard()
-          this.accountSection()
-          this.aboutSection()
-          this.logoutButton()
+          this.settingsSection()
+          this.logoutAndBeianBlock()
         }
 
         Blank()

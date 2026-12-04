@@ -2,6 +2,12 @@ import { http } from '@kit.NetworkKit';
 import { AppConfig, ConnectionMode } from '../common/AppConfig';
 import { Logger } from '../common/Logger';
 import { AccountEvents } from '../common/AccountEvents';
+import { common } from '@kit.AbilityKit';
+import { OfflineCache } from '../common/OfflineCache';
+import { RecentFeatures } from '../common/RecentFeatures';
+import { CardCache } from '../common/CardCache';
+import { StartupPrefetch } from '../common/StartupPrefetch';
+import { GlobalContext } from '../common/GlobalContext';
 import { ApiError } from './ApiError';
 import { ScheduleCache } from './ScheduleCache';
 import { HttpEngine } from './HttpEngine';
@@ -22,6 +28,7 @@ import { LocalFinanceService } from './LocalFinanceService';
 import { MockData } from './MockData';
 import { RouteEngine } from './RouteEngine';
 import { SessionGuard } from './SessionGuard';
+import { CaptchaRecognizer } from './CaptchaRecognizer';
 import { StoredSession, TokenStore } from './TokenStore';
 import {
   BykcChosenCourse,
@@ -212,6 +219,7 @@ export class ApiService {
     LocalPortalService.reset();
     LocalCloudPrintService.reset();
     LocalFinanceService.reset();
+    LocalIhomeService.reset();
   }
 
   /** 验证码图片地址（本地模式直接指向统一认证的验证码接口）。 */
@@ -768,6 +776,51 @@ export class ApiService {
   static invalidateAccountData(): void {
     ScheduleCache.clear();
     ApiService.resetLocalServices();
+  }
+
+  /**
+   * 清除**所有**业务缓存（「清除缓存」设置项调用）。
+   *
+   * 与 {@link invalidateAccountData} 的区别：那个只清账号级数据防串号，是登录流程的一环；
+   * 这个是用户主动「清干净」，覆盖面更大：
+   * - 磁盘：OfflineCache（全部页面首帧缓存，含动态详情页 key）、ScheduleCache、桌面卡片快照；
+   * - 进程内：各 Local*Service 会话态与 MemoCache（resetLocalServices）、预取调度；
+   * - 使用痕迹：最近使用列表。
+   *
+   * **不动**登录凭证、图标 / 主题偏好、路线策略 —— 它们是用户配置不是缓存，
+   * 清掉会把人登出、把设置复原，不符合「保留登录态」的语义。
+   * 需要退出登录时由调用方另走 `logout()`。
+   */
+  static clearAllCaches(): void {
+    const account: string = TokenStore.getSession().schoolId;
+    // 磁盘缓存
+    OfflineCache.clearAll(account);
+    ScheduleCache.clear();
+    // 验证码模型（filesDir 下约 52MB，不属于系统 cacheDir，系统「清除缓存」
+    // 和本方法以前都碰不到它 —— 这就是「应用数据 65MB 清不掉」的大头。
+    // 删掉安全：rawfile 里有随包副本，下次识别验证码时自动重建）。
+    try {
+      CaptchaRecognizer.clearModel();
+    } catch (error) {
+      Logger.warn('清理验证码模型失败：' + (error as Error).message);
+    }
+    try {
+      const context: common.Context = GlobalContext.getContext();
+      CardCache.clearSnapshots(context);
+    } catch (error) {
+      Logger.warn('清理桌面卡片缓存失败：' + (error as Error).message);
+    }
+    // 进程内缓存 + 各子系统会话态（含 MemoCache、LocalIhomeService）
+    ApiService.resetLocalServices();
+    StartupPrefetch.reset();
+    // 使用痕迹
+    RecentFeatures.clear();
+    // 课表偏好归零：缓存没了，周次 / 学期选择也应回到默认
+    TokenStore.setSelectedWeek(0);
+    TokenStore.setSelectedTerm('', '');
+    // 常驻页（课表）据此丢弃内存态并重拉
+    AccountEvents.notifyChanged();
+    Logger.info('已清除全部业务缓存');
   }
 
   /** 用 UserData 更新本地缓存的用户信息。 */

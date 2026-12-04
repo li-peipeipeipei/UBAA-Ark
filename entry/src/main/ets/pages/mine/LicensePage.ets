@@ -73,7 +73,7 @@ export struct LicensePage {
         .padding(AppSize.cardPadding)
         .alignItems(HorizontalAlign.Start)
         .backgroundColor(AppColor.surface)
-        .borderRadius(AppSize.cardRadius)
+        .borderRadius(AppSize.cardRadiusLarge)
 
         // 许可证原文
         Column({ space: 8 }) {
@@ -106,7 +106,7 @@ export struct LicensePage {
         .padding(AppSize.cardPadding)
         .alignItems(HorizontalAlign.Start)
         .backgroundColor(AppColor.surface)
-        .borderRadius(AppSize.cardRadius)
+        .borderRadius(AppSize.cardRadiusLarge)
 
         Blank()
           .height(AppSize.gapLarge)

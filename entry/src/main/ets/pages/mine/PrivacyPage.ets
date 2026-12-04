@@ -162,7 +162,7 @@ export struct PrivacyPage {
         .padding(AppSize.cardPadding)
         .alignItems(HorizontalAlign.Start)
         .backgroundColor(AppColor.surface)
-        .borderRadius(AppSize.cardRadius)
+        .borderRadius(AppSize.cardRadiusLarge)
 
         Blank()
           .height(AppSize.gapLarge)

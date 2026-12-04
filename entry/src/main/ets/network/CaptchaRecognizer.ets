@@ -3,7 +3,7 @@ import { image } from '@kit.ImageKit';
 import { util } from '@kit.ArkTS';
 import { GlobalContext } from '../common/GlobalContext';
 import { Logger } from '../common/Logger';
-import { init as mnnInit, debug as mnnDebug, recognize as mnnRecognize } from 'libmnncaptcha.so';
+import { init as mnnInit, debug as mnnDebug, recognize as mnnRecognize, release as mnnRelease } from 'libmnncaptcha.so';
 
 /**
  * 验证码自动识别（MNN 本地推理，不上传图片）。
@@ -34,6 +34,57 @@ export class CaptchaRecognizer {
   /** 模型是否可用（未初始化时返回 false，不触发加载）。 */
   static isReady(): boolean {
     return CaptchaRecognizer.ready;
+  }
+
+  /**
+   * 已落地到沙箱的验证码模型字节数（未落地返回 0）。
+   *
+   * 只读 stat，不触发 rawfile 复制 —— 给「存储管理」展示占用用。
+   */
+  static modelSize(): number {
+    const modelPath: string = GlobalContext.getContext().filesDir + '/' + MODEL_FILE;
+    try {
+      return fileIo.statSync(modelPath).size;
+    } catch (error) {
+      return 0;
+    }
+  }
+
+  /**
+   * 删除沙箱里的验证码模型，释放约 52MB 占用。
+   *
+   * 安全：模型随包在 rawfile 里，`ensureReady()` 下次识别验证码时会自动重新
+   * 复制并加载（见 `load()` 的 needCopy 分支），不影响自动识别功能，只是下次
+   * 验证码多花一次复制的时间。同时复位会话状态，避免「文件删了但内存里还
+   * 认为已就绪」导致 mnn 会话指向失效路径。
+   *
+   * @returns 实际删除的字节数（0 = 本来就没落地）
+   */
+  static clearModel(): number {
+    const modelPath: string = GlobalContext.getContext().filesDir + '/' + MODEL_FILE;
+    let removed: number = 0;
+    try {
+      removed = fileIo.statSync(modelPath).size;
+      fileIo.unlinkSync(modelPath);
+    } catch (error) {
+      // 不存在 / 删除失败都当 0，不抛错给上层。
+      removed = 0;
+    }
+    // 复位内存态：下一次 ensureReady 会重新走完整 load()。
+    CaptchaRecognizer.ready = false;
+    CaptchaRecognizer.broken = false;
+    CaptchaRecognizer.task = null;
+    // native 会话仍持有旧模型，务必先释放再删文件，否则是「删了文件但内存里
+    // 还挂着一张 52MB 的推理图」，占用不会立刻下降。
+    try {
+      mnnRelease();
+    } catch (error) {
+      // 忽略：native 释放失败不影响文件已删除。
+    }
+    if (removed > 0) {
+      Logger.info('验证码模型已清理，释放 ' + removed + ' 字节');
+    }
+    return removed;
   }
 
   /**

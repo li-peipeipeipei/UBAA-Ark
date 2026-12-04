@@ -24,6 +24,7 @@ import { MaterialCardLayer } from '../../components/MaterialCardLayer';
 import { immersiveMaterialActive, selectMenuMaterial } from '../../common/SystemMaterial';
 import { topSafeInsetVp } from '../../common/ImmersiveUtil';
 import { EmptyView, ErrorView, LoadingView } from '../../components/CommonViews';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { PageCache } from '../../common/PageCache';
 import { OfflineKey } from '../../common/OfflineCache';
 import { PullToRefresh } from '../../components/PullToRefresh';
@@ -570,144 +571,6 @@ struct PrintOptionsDialog {
 }
 
 /**
- * 通用提示 / 确认弹窗（删除确认、批量结果）。
- *
- * 替换掉系统 `AlertDialog` —— 那是实底弹窗，没有沉浸光感，尺寸也和课程详情弹窗不一致。
- * 这里与 `CourseDetailDialog` **同一套外壳**：86% 宽 / maxWidth 400 / `cardRadiusLarge` /
- * `cardPadding + 4`，材质走 `MaterialCardLayer`，不可用时回落到玻璃底。
- */
-@CustomDialog
-struct PrintMessageDialog {
-  controller?: CustomDialogController;
-  title: string = '';
-  message: string = '';
-  confirmText: string = '知道了';
-  /** 空串 = 只有一个按钮（纯提示）。 */
-  cancelText: string = '';
-  /** 危险操作（删除）：确认按钮用警示色。 */
-  danger: boolean = false;
-  onConfirm: () => void = () => {
-  };
-  private readonly materialActive: boolean = immersiveMaterialActive();
-
-  build() {
-    if (this.materialActive) {
-      this.immersiveCard();
-    } else {
-      this.glassCard();
-    }
-  }
-
-  @Builder
-  body() {
-    Column() {
-      Text(this.title)
-        .fontSize(AppFont.title)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(AppColor.textPrimary)
-        .width('100%')
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-      Divider()
-        .color(AppColor.divider)
-        .strokeWidth(0.5)
-        .margin({ top: 8 })
-
-      Scroll() {
-        Text(this.message)
-          .fontSize(AppFont.body)
-          .fontColor(AppColor.textSecondary)
-          .width('100%')
-          .lineHeight(21)
-      }
-      .width('100%')
-      .constraintSize({ maxHeight: 260 })
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
-      .margin({ top: 10 })
-
-      Row({ space: 12 }) {
-        if (this.cancelText.length > 0) {
-          Text(this.cancelText)
-            .fontSize(AppFont.subtitle)
-            .fontColor(AppColor.textSecondary)
-            .height(44)
-            .layoutWeight(1)
-            .textAlign(TextAlign.Center)
-            .borderRadius(22)
-            .backgroundColor(this.materialActive ? Color.Transparent : AppColor.surfaceSubtle)
-            .onClick(() => {
-              if (this.controller !== undefined) {
-                this.controller.close();
-              }
-            })
-        }
-
-        Stack() {
-          if (this.materialActive) {
-            MaterialCardLayer({ layerRadius: 22, layerShadow: false })
-          }
-          Button(this.confirmText)
-            .width('100%')
-            .height(44)
-            .fontSize(AppFont.subtitle)
-            .fontColor(AppColor.textOnBrand)
-            .backgroundColor(this.danger ? AppColor.danger :
-              (this.materialActive ? AppColor.brandGlass : AppColor.brand))
-            .onClick(() => {
-              if (this.controller !== undefined) {
-                this.controller.close();
-              }
-              this.onConfirm();
-            })
-        }
-        .height(44)
-        .layoutWeight(1)
-        .borderRadius(22)
-        .backgroundColor(Color.Transparent)
-      }
-      .width('100%')
-      .margin({ top: 16 })
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
-  immersiveCard() {
-    Stack() {
-      MaterialCardLayer({ layerRadius: AppSize.cardRadiusLarge })
-      Column() {
-        this.body()
-      }
-      .width('100%')
-      .padding(AppSize.cardPadding + 4)
-      .alignItems(HorizontalAlign.Start)
-    }
-    .width('86%')
-    .constraintSize({ maxWidth: 400 })
-    .borderRadius(AppSize.cardRadiusLarge)
-    .backgroundColor(Color.Transparent)
-  }
-
-  @Builder
-  glassCard() {
-    Column() {
-      this.body()
-    }
-    .width('86%')
-    .constraintSize({ maxWidth: 400 })
-    .padding(AppSize.cardPadding + 4)
-    .backdropBlur(AppMaterial.blurLarge)
-    .backgroundColor(AppColor.glassSurface)
-    .border({ width: 0.5, color: AppColor.divider })
-    .borderRadius(AppSize.cardRadiusLarge)
-    .alignItems(HorizontalAlign.Start)
-  }
-}
-
-/**
  * 日期选择弹窗（自定义，替代系统 `DatePickerDialog`）。
  *
  * ## 为什么不用系统弹窗
@@ -949,7 +812,7 @@ export struct CloudPrintPage {
       this.messageCtrl.close();
     }
     this.messageCtrl = new CustomDialogController({
-      builder: PrintMessageDialog({
+      builder: ConfirmDialog({
         title: title,
         message: message,
         confirmText: confirmText,

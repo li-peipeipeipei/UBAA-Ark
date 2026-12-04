@@ -10,6 +10,8 @@ import { ICON_OPTIONS, IconOption, IconScheme, IconStore, KEY_APP_ICON_SCHEME } 
  * 四个方案对应 AppScope/app.json5 的 alternateIcons（API 26.0.0+）：
  * A 标识浅/深 + 原版 UBAA 浅/深。点选后调用 bundleManager.setAlternateIcon 生效，
  * 偏好由 IconStore 落盘，重启由 EntryAbility.restore 同步。
+ *
+ * 页面顶部两行说明文字 + 4 个图标：选中态是贴合图标圆角的蓝色外框，图标本身不放文字。
  */
 @Component
 export struct IconSwitchPage {
@@ -36,54 +38,31 @@ export struct IconSwitchPage {
     }
   }
 
-  /** 单个图标方案卡片。 */
+  /** 单个图标方案：贴合圆角的蓝色外框表示已选，无文字。 */
   @Builder
   optionCard(option: IconOption) {
-    Column({ space: 10 }) {
+    Column() {
       Stack() {
         Image(option.previewIcon)
-          .width(88)
-          .height(88)
-          .borderRadius(20)
+          .width(152)
+          .height(152)
+          .borderRadius(34)
           .draggable(false)
         if (option.key === this.current) {
-          Column() {
-            SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
-              .fontSize(22)
-              .fontColor([Color.White])
-          }
-          .width(26)
-          .height(26)
-          .borderRadius(13)
-          .backgroundColor(AppColor.brand)
-          .justifyContent(FlexAlign.Center)
-          .position({ x: 66, y: -6 }) // 右上角（88-26+4）
+          // 空 Column 只画边框：套在图标外层，圆角随图标等比放大，不遮挡图片本身。
+          Column()
+            .width(162)
+            .height(162)
+            .borderRadius(38)
+            .border({ width: 3, color: AppColor.brand })
         }
       }
-      .width(88)
-      .height(88)
-
-      Text(option.title)
-        .fontSize(AppFont.body)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(option.key === this.current ? AppColor.brand : AppColor.textPrimary)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text(option.subtitle)
-        .fontSize(AppFont.caption)
-        .fontColor(AppColor.textTertiary)
-        .maxLines(2)
-        .textAlign(TextAlign.Center)
-        .height(32)
+      .width(162)
+      .height(162)
     }
     .width('100%')
-    .padding({ top: 16, bottom: 14 })
-    .borderRadius(16)
-    .backgroundColor(AppColor.surface)
-    .border({
-      width: option.key === this.current ? 2 : 1,
-      color: option.key === this.current ? AppColor.brand : AppColor.divider
-    })
+    .height(182)
+    .justifyContent(FlexAlign.Center)
     .onClick(() => {
       this.choose(option.key);
     })
@@ -91,38 +70,23 @@ export struct IconSwitchPage {
 
   build() {
     Scroll() {
-      Column({ space: AppSize.gapLarge }) {
-        // 说明卡
-        Column({ space: 8 }) {
-          Text('选择桌面图标')
-            .fontSize(AppFont.subtitle)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(AppColor.textPrimary)
-            .width('100%')
-          Text('选好后返回桌面即可看到新图标。想用深色图标请直接选深色版本。')
+      Column({ space: AppSize.gap }) {
+        // 顶部两行限制说明：仅桌面图标生效，启动遮罩不跟随。
+        Column({ space: 2 }) {
+          Text('因系统限制，仅可更改桌面图标')
             .fontSize(AppFont.caption)
-            .fontColor(AppColor.textSecondary)
-            .lineHeight(19)
+            .fontColor(AppColor.textTertiary)
+            .lineHeight(18)
             .width('100%')
-          if (!isApi26OrAbove()) {
-            Row({ space: 6 }) {
-              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-                .fontSize(16)
-                .fontColor([AppColor.danger])
-              Text('当前系统版本不支持动态切换图标（需 API 26 及以上）')
-                .fontSize(AppFont.caption)
-                .fontColor(AppColor.danger)
-            }
+          Text('启动遮罩显示的图标无法跟随本页面的更改')
+            .fontSize(AppFont.caption)
+            .fontColor(AppColor.textTertiary)
+            .lineHeight(18)
             .width('100%')
-            .padding({ top: 6 })
-          }
         }
         .width('100%')
-        .padding(16)
-        .borderRadius(16)
-        .backgroundColor(AppColor.surface)
 
-        // 2×2 图标卡片网格
+        // 2×2 图标网格（选中态用蓝色外框，不放文字框）
         Grid() {
           ForEach(ICON_OPTIONS, (option: IconOption) => {
             GridItem() {
@@ -135,20 +99,14 @@ export struct IconSwitchPage {
         .columnsGap(12)
         .width('100%')
 
-        Text('注：应用分身不支持切换图标；切换只影响本应用在桌面的显示，不会改动应用数据。')
-          .fontSize(AppFont.caption)
-          .fontColor(AppColor.textTertiary)
-          .lineHeight(18)
-          .width('100%')
-          .padding({ top: 4 })
-
         Blank().height(AppSize.contentBottomInset)
       }
       .width('100%')
       .padding({
         left: AppSize.pagePadding,
         right: AppSize.pagePadding,
-        top: AppSize.destTopInset(topSafeInsetVp()),
+        // 网格整体再下移一点。
+        top: AppSize.destTopInset(topSafeInsetVp()) + 12,
         bottom: 0
       })
       .constraintSize({ minHeight: '100%' })

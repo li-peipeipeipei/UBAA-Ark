@@ -46,10 +46,33 @@ interface CacheBox {
   t: number;
 }
 
+/** 清扫时用于按写入时间排序的条目（ArkTS 不能用匿名对象字面量当返回类型）。 */
+interface StampedKey {
+  key: string;
+  t: number;
+}
+
 export class OfflineCache {
   private static pref: preferences.Preferences | null = null;
   /** 打开失败过就别再试（每次读写都抛异常会拖慢页面）。 */
   private static failed: boolean = false;
+
+  /**
+   * 动态缓存（带 id 的详情页）条目上限。
+   *
+   * 固定 key 数量恒定（21 个），不会堆积；真正会「成年累月增长」的是按 id 生成的
+   * 详情页 key —— 每打开一个新详情就多一条。这里给它们设上限，超过后按写入时间
+   * 淘汰最旧的（LRU 近似），避免 Preferences 单文件无限膨胀。
+   */
+  private static readonly MAX_PREFIXED_KEYS: number = 60;
+
+  /**
+   * 缓存的最长保留期（30 天）。
+   *
+   * 比所有页面的 TTL（3h / 12h / 24h）都长得多：仍在 TTL 内的缓存绝不会被清，
+   * 不影响离线可用与首帧秒开。只清「一个月都没再写过」的陈旧条目。
+   */
+  private static readonly STALE_AFTER_MS: number = 30 * 24 * 60 * 60 * 1000;
 
   private static store(): preferences.Preferences | null {
     if (OfflineCache.failed) {
@@ -250,6 +273,8 @@ export class OfflineCache {
   static registerPrefixed(key: string): void {
     const list: string[] = OfflineCache.registry();
     if (list.indexOf(key) >= 0) {
+      // 老 key 被重新写入 = 又访问了一次，刷新它的写入时间（LRU 语义）。
+      OfflineCache.touch(key);
       return;
     }
     list.push(key);
@@ -262,6 +287,105 @@ export class OfflineCache {
       store.flush();
     } catch (error) {
       // 落盘失败不影响本次读取；下次登记会重试写入整张表
+    }
+    // 惰性淘汰：只在登记表超过上限时才算一次账，绝大多数写入零开销。
+    if (list.length > OfflineCache.MAX_PREFIXED_KEYS) {
+      OfflineCache.sweep();
+    }
+  }
+
+  /** 刷新某个动态 key 的写入时刻（命中已有 key 时调用，实现 LRU）。 */
+  private static touch(key: string): void {
+    const store = OfflineCache.store();
+    if (store === null) {
+      return;
+    }
+    try {
+      const raw: string = store.getSync(key, '') as string;
+      if (raw.length === 0) {
+        return;
+      }
+      const box = JSON.parse(raw) as CacheBox;
+      box.t = Date.now();
+      store.putSync(key, JSON.stringify(box));
+      store.flush();
+    } catch (error) {
+      // 刷新失败不影响本次读取
+    }
+  }
+
+  /**
+   * 清扫陈旧的动态缓存（冷启动时调用一次）。
+   *
+   * 两层策略，都是成熟缓存系统的标准做法：
+   * 1. **TTL 保留期**：超过 {@link STALE_AFTER_MS} 没再写过的条目直接删除；
+   * 2. **容量上限**：仍超 {@link MAX_PREFIXED_KEYS} 的，按写入时间从旧到新淘汰。
+   *
+   * 只动动态 key（详情页），不碰固定 key —— 后者数量恒定，且是「离线可用的
+   * 历史记录」，没有 TTL 是刻意设计，不能被清掉。
+   *
+   * @returns 清掉的条目数（写日志用）。
+   */
+  static sweep(): number {
+    const store = OfflineCache.store();
+    if (store === null) {
+      return 0;
+    }
+    const list: string[] = OfflineCache.registry();
+    if (list.length === 0) {
+      return 0;
+    }
+    try {
+      const now: number = Date.now();
+      const scored: StampedKey[] = [];
+      for (let i = 0; i < list.length; i++) {
+        const raw: string = store.getSync(list[i], '') as string;
+        if (raw.length === 0) {
+          continue;
+        }
+        const box = JSON.parse(raw) as CacheBox;
+        scored.push({ key: list[i], t: box !== null && box !== undefined ? box.t : 0 } as StampedKey);
+      }
+      // 按写入时间升序：最旧的排前面，优先淘汰
+      scored.sort((a: StampedKey, b: StampedKey) => a.t - b.t);
+
+      const drop: string[] = [];
+      for (let i = 0; i < scored.length; i++) {
+        // t<=0（坏数据）或超过保留期 → 陈旧
+        if (scored[i].t <= 0 || now - scored[i].t > OfflineCache.STALE_AFTER_MS) {
+          drop.push(scored[i].key);
+        }
+      }
+      // 第二轮：还超上限的，丢最旧的
+      const remaining: number = scored.length - drop.length;
+      let overflow: number = remaining - OfflineCache.MAX_PREFIXED_KEYS;
+      if (overflow > 0) {
+        for (let i = 0; i < scored.length && overflow > 0; i++) {
+          if (drop.indexOf(scored[i].key) >= 0) {
+            continue;
+          }
+          drop.push(scored[i].key);
+          overflow--;
+        }
+      }
+      if (drop.length === 0) {
+        return 0;
+      }
+      for (let i = 0; i < drop.length; i++) {
+        store.deleteSync(drop[i]);
+      }
+      const kept: string[] = [];
+      for (let i = 0; i < list.length; i++) {
+        if (drop.indexOf(list[i]) < 0) {
+          kept.push(list[i]);
+        }
+      }
+      OfflineCache.prefixedKeys = kept;
+      store.putSync(KEY_PREFIXED_REGISTRY, JSON.stringify(kept));
+      store.flush();
+      return drop.length;
+    } catch (error) {
+      return 0;
     }
   }
 }

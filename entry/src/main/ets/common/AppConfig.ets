@@ -48,7 +48,7 @@ export class AppConfig {
    * 现在启动时由 `EntryAbility` 用 `bundleManager` 读安装包里的真实 `versionName`
    * 覆盖（见 `applyVersionName`），这里的字面量只作为读取失败时的兜底。
    */
-  static APP_VERSION: string = '0.9.0';
+  static APP_VERSION: string = '0.9.2';
 
   /** 用安装包里真实的 versionName 覆盖上面的兜底值（启动时调用一次）。 */
   static applyVersionName(versionName: string): void {
@@ -66,6 +66,16 @@ export class AppConfig {
 
   /** 本鸿蒙版本的维护者与仓库（原作者要求在介绍中注明独立维护）。 */
   static readonly THIS_PROJECT_URL: string = 'https://github.com/li-peipeipeipei/UBAA-HarmonyOS';
+
+  /**
+   * 工信部 ICP 备案号。
+   *
+   * 《非经营性互联网信息服务备案管理办法》第十三条要求 App 在显著位置标明备案编号，
+   * 并链接工信部备案管理系统供公众查询。「我的」页退出登录下方与关于页展示此号，
+   * 点击跳转 BEIAN_URL。变更备案后须同步更新此常量。
+   */
+  static readonly ICP_FILING_NUMBER: string = '京ICP备2026084846号';
+  static readonly BEIAN_URL: string = 'https://beian.miit.gov.cn';
 
   /**
    * 隐私政策约定的联系邮箱。

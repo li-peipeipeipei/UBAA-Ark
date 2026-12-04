@@ -15,11 +15,25 @@
  */
 export const KEY_ACCOUNT_VERSION: string = 'accountVersion';
 
+/**
+ * 从二级页发起的「退出登录」请求计数（写入方：其他设置页的清除缓存并退出登录）。
+ *
+ * MainPage 的 `onLogout` 是 Index 传入的回调，二级页拿不到；用 AppStorage 计数
+ * 广播，由 MainPage 订阅后统一切回登录页。用计数而非布尔，连续请求也能触发。
+ */
+export const KEY_LOGOUT_REQUEST: string = 'logoutRequest';
+
 export class AccountEvents {
   /** 播一次「登录账号可能变了」。订阅方收到后自行丢弃旧账号数据。 */
   static notifyChanged(): void {
     const current: number = AppStorage.get<number>(KEY_ACCOUNT_VERSION) ?? 0;
     AppStorage.setOrCreate(KEY_ACCOUNT_VERSION, current + 1);
+  }
+
+  /** 请求主容器切回登录页（二级页退出登录用）。 */
+  static requestLogout(): void {
+    const current: number = AppStorage.get<number>(KEY_LOGOUT_REQUEST) ?? 0;
+    AppStorage.setOrCreate(KEY_LOGOUT_REQUEST, current + 1);
   }
 
   /**

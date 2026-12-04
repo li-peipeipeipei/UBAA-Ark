@@ -47,6 +47,8 @@ export class RouteName {
   static readonly BYKC_DETAIL: string = 'bykcDetail';
   static readonly USER_INFO: string = 'userInfo';
   static readonly SETTINGS: string = 'settings';
+  /** 其他设置（开发者调试 / 缓存清理，从连接设置迁出）。 */
+  static readonly OTHER_SETTINGS: string = 'otherSettings';
   static readonly ABOUT: string = 'about';
   /** 切换应用图标（Ark/原版 × 浅/深，API 26 备用图标）。 */
   static readonly ICON_SWITCH: string = 'iconSwitch';

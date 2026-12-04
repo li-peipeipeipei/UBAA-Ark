@@ -1,3 +1,5 @@
+import { common, OpenLinkOptions } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { AppConfig } from '../../common/AppConfig';
 import { AppRouter, RouteName } from '../../common/AppRouter';
 import { AppColor, AppFont, AppSize } from '../../components/AppTheme';
@@ -25,6 +27,24 @@ export struct AboutPage {
     AppRouter.push(this.stack, name);
   }
 
+  /** 打开工信部备案管理系统（备案号公示要求：编号下方需可查证链接）。 */
+  private openBeianSite(): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const options: OpenLinkOptions = { appLinkingOnly: false };
+    try {
+      context.openLink(AppConfig.BEIAN_URL, options)
+        .then(() => {
+          // 已跳转到系统浏览器
+        })
+        .catch((err: BusinessError) => {
+          console.error(`open beian site failed, code=${err.code}, message=${err.message}`);
+        });
+    } catch (e) {
+      const err = e as BusinessError;
+      console.error(`open beian site exception, code=${err.code}, message=${err.message}`);
+    }
+  }
+
   /** 菜单行（与「我的」页保持同一视觉规格）。 */
   @Builder
   menuRow(title: string, subtitle: string, icon: Resource, onClick: () => void) {
@@ -49,7 +69,7 @@ export struct AboutPage {
         .fontColor([AppColor.textTertiary])
     }
     .width('100%')
-    .padding({ top: 10, bottom: 10 })
+    .padding({ top: 8, bottom: 8 })
     .onClick(() => {
       onClick();
     })
@@ -75,7 +95,7 @@ export struct AboutPage {
         .width('100%')
         .padding({ top: 24, bottom: 8 })
 
-        SectionCard({ title: '关于本应用', subtitle: '来源与维护主体', showAction: false }) {
+        SectionCard({ compact: true, bottomPadding: AppSize.cardPadding, radius: AppSize.cardRadiusLarge, title: '关于本应用', subtitle: '来源与维护主体', showAction: false }) {
           Column() {
             InfoRow({ label: '应用版本', value: AppConfig.APP_VERSION })
             InfoRow({ label: '维护方式', value: '个人开发者独立维护' })
@@ -106,7 +126,7 @@ export struct AboutPage {
           .width('100%')
         }
 
-        SectionCard({ title: '法律与开源', subtitle: '隐私政策与许可证', showAction: false }) {
+        SectionCard({ compact: true, radius: AppSize.cardRadiusLarge, title: '法律与开源', subtitle: '隐私政策与许可证', showAction: false }) {
           Column() {
             this.menuRow('隐私政策', '信息收集范围与使用方式', $r('sys.symbol.doc'), () => {
               this.openRoute(RouteName.PRIVACY);
@@ -119,7 +139,32 @@ export struct AboutPage {
           .width('100%')
         }
 
-        SectionCard({ title: '版本信息', showAction: false }) {
+        // 备案公示：《非经营性互联网信息服务备案管理办法》第十三条要求
+        // 显著位置标明备案编号，并在编号下方提供工信部备案系统链接供公众查询核对。
+        SectionCard({ compact: true, radius: AppSize.cardRadiusLarge, title: 'ICP 备案', subtitle: '备案编号与查询入口', showAction: false }) {
+          Column() {
+            InfoRow({ label: '备案编号', value: AppConfig.ICP_FILING_NUMBER, showDivider: true })
+            Row() {
+              Text('工信部备案管理系统')
+                .fontSize(AppFont.body)
+                .fontColor(AppColor.brand)
+                .layoutWeight(1)
+              Text(AppConfig.BEIAN_URL)
+                .fontSize(AppFont.caption)
+                .fontColor(AppColor.textTertiary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .width('100%')
+            .padding({ top: 8, bottom: 8 })
+            .onClick(() => {
+              this.openBeianSite();
+            })
+          }
+          .width('100%')
+        }
+
+        SectionCard({ compact: true, radius: AppSize.cardRadiusLarge, title: '版本信息', showAction: false }) {
           Column() {
             InfoRow({ label: '应用版本', value: AppConfig.APP_VERSION })
             InfoRow({ label: '目标 API', value: 'HarmonyOS 6.1.0(23)' })
@@ -129,7 +174,7 @@ export struct AboutPage {
           .width('100%')
         }
 
-        SectionCard({ title: '运行模式', showAction: false }) {
+        SectionCard({ compact: true, radius: AppSize.cardRadiusLarge, title: '运行模式', showAction: false }) {
           Column() {
             InfoRow({ label: '认证方式', value: '客户端本地统一认证（CAS）' })
             InfoRow({ label: '认证入口', value: AppConfig.UPSTREAM_SSO_HOST })
@@ -139,7 +184,7 @@ export struct AboutPage {
           .width('100%')
         }
 
-        SectionCard({ title: '已适配的鸿蒙特性', showAction: false }) {
+        SectionCard({ compact: true, bottomPadding: AppSize.cardPadding, radius: AppSize.cardRadiusLarge, title: '已适配的鸿蒙特性', showAction: false }) {
           Column({ space: 6 }) {
             Text('· HdsTabs 悬浮底栏（barFloatingStyle + barOverlap）')
               .fontSize(AppFont.body)

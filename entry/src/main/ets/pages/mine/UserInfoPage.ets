@@ -76,7 +76,7 @@ export struct UserInfoPage {
             }
           })
         } else {
-          SectionCard({ title: '基本信息', showAction: false }) {
+          SectionCard({ compact: true, radius: AppSize.cardRadiusLarge, title: '基本信息', showAction: false }) {
             Column() {
               InfoRow({ label: '姓名', value: this.value(this.info.name) })
               InfoRow({ label: '学号', value: this.value(this.info.schoolid) })
@@ -86,7 +86,7 @@ export struct UserInfoPage {
             .width('100%')
           }
 
-          SectionCard({ title: '联系方式', showAction: false }) {
+          SectionCard({ compact: true, radius: AppSize.cardRadiusLarge, title: '联系方式', showAction: false }) {
             Column() {
               InfoRow({ label: '手机号', value: this.value(this.info.phone) })
               InfoRow({ label: '邮箱', value: this.value(this.info.email), showDivider: false })

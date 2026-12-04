@@ -13,13 +13,19 @@ import { Logger } from '../common/Logger';
  * 这里把 `refreshing` 收在组件内部：`onRefresh` 的 Promise 结束（成功或失败）
  * 才置回 false，Refresh 自动回弹到顶部，页面内容原地不动。
  *
- * ## 官方参数（harmonyos-references/ts-container-refresh、ts-basic-components-loadingprogress）
+ * ## 动画时机（与主页完全一致）
+ * 用官方默认指示器（**不传 builder**）：下拉阶段只显示跟随手指放大的进度图标，
+ * **不播放转圈**；松手进入 Refreshing 后指示器才从第一帧开始转 —— 这正是
+ * 「松手后重新播放、不从下拉状态延续」的效果，不会出现中途跳变。
+ *
+ * ⚠️ 不要用自定义 builder 在 RefreshStatus.Drag/OverDrag 时挂载 LoadingProgress：
+ * LoadingProgress 一挂载就开始转，松手进入 Refresh 时它已转了半圈，状态切换会
+ * 让动画从中间接着播，产生跳变。官方默认指示器由 Refresh 内部管理，天然规避。
+ *
+ * ## 官方参数（harmonyos-references/ts-container-refresh）
  * - `refreshOffset(64)`：未设置 promptText 时的官方默认触发距离 64vp；
  * - `pullToRefresh(true)`：官方默认值，下拉超过偏移即触发；
- * - `pullDownRatio` 不显式设置：使用官方动态跟手系数（下拉越深系数越小）；
- * - 指示器用示例里的 `LoadingProgress`，官方要求设置合理宽高，示例取 32vp；
- * - `constraintSize({ minHeight: 32 })`：官方示例要求的最小高度约束，
- *   避免刷新区域收缩时把加载动画压扁。
+ * - `pullDownRatio` 不显式设置：使用官方动态跟手系数（下拉越深系数越小）。
  *
  * ## 用法
  * ```ts
@@ -41,54 +47,23 @@ export struct PullToRefresh {
   @BuilderParam contentBuilder: () => void;
   /** 仅组件内部使用，避免与业务页 loading / refreshing 标志互相干扰。 */
   @State private refreshing: boolean = false;
-  /**
-   * LoadingProgress **一挂载就开始转**，所以不能常驻在 builder 里：
-   * Refresh 即使处于 Inactive / Done，builder 节点仍然活着，动画会一直跑。
-   * 只有真正进入刷新时才挂载它，结束即卸载。
-   */
-  @State private showSpinner: boolean = false;
-
-  /**
-   * 官方示例的加载指示器：LoadingProgress 32vp + 最小高度约束。
-   *
-   * ⚠️ Stack 外壳**必须常驻**：Refresh 的 builder 若在某些时刻返回空（没有任何
-   * 组件），刷新区高度会抖动，进而干扰它对垂直手势的判定。只让内部的
-   * LoadingProgress 按 showSpinner 条件挂载 —— 既保持刷新区结构稳定，又不会在
-   * 非刷新态常驻转圈。
-   */
-  @Builder
-  officialIndicator() {
-    Stack() {
-      if (this.showSpinner) {
-        LoadingProgress()
-          .width(32)
-          .height(32)
-      }
-    }
-    .align(Alignment.Center)
-    .clip(true)
-    .constraintSize({ minHeight: 32 })
-    .width('100%')
-  }
 
   private async runRefresh(): Promise<void> {
     // ⚠️ 不要在这里加 `if (this.refreshing) return`：
     // Refresh 触发 onRefreshing 时已通过 $$ 把 refreshing 置为 true，
     // 这层 guard 会把真正的刷新回调挡掉，动画就永远停不下来。
-    this.showSpinner = true;
     try {
       await this.onRefresh();
     } catch (error) {
       Logger.error('下拉刷新失败：' + (error as Error).message);
     } finally {
-      this.showSpinner = false;
       // Refresh 收到 false 后自动进入 Done 回弹到顶部 —— 页面归位。
       this.refreshing = false;
     }
   }
 
   build() {
-    Refresh({ refreshing: $$this.refreshing, builder: this.officialIndicator() }) {
+    Refresh({ refreshing: $$this.refreshing }) {
       this.contentBuilder()
     }
     .width('100%')
@@ -105,12 +80,6 @@ export struct PullToRefresh {
     .backgroundColor(Color.Transparent)
     .refreshOffset(64)
     .pullToRefresh(true)
-    .onStateChange((state: RefreshStatus) => {
-      // 兜底同步：被上滑取消 / Refresh 自行回到初始态时也立刻停掉动画。
-      if (state === RefreshStatus.Inactive || state === RefreshStatus.Done) {
-        this.showSpinner = false;
-      }
-    })
     .onRefreshing(() => {
       this.runRefresh();
     })

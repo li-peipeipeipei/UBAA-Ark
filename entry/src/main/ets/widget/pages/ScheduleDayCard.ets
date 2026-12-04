@@ -70,6 +70,23 @@ const MONET_DARK_D: string[] = [
 const DARK_TEXT_TINT_D: number = 0.35;
 
 /**
+ * 单个课程块的高度上限（vp）。
+ *
+ * 防止一天只有 1 节时该块独占整个列表（原实现 layoutWeight 均分 → 撑成大方块）。
+ * 封顶后剩余空间自然留白，不再把单节课拉成一大块。
+ * 多课时均分高度低于此值，不受影响。
+ */
+const BLOCK_MAX_HEIGHT_D: number = 56;
+
+/**
+ * 卡片最多直接渲染几节课。
+ *
+ * 卡片禁用 Scroll / List，超出的课硬塞只会被 clip 裁成半行。
+ * 折叠成一行「还有 N 节课」，点卡片跳 App 看全量。
+ */
+const MAX_VISIBLE_SLOTS_D: number = 4;
+
+/**
  * 浅色课程块底色：2026-11-22 第三轮——按反馈「对齐文字颜色和块颜色」，
  * 每格底色 = 同索引 LIGHT_TEXT_D 文字色叠白派生（14%），
  * 16 槽一一对应、同色系（2026-11-24 换产品线给的 16 色色表）。
@@ -384,6 +401,21 @@ struct ScheduleDayCard {
     return (this.view?.slots?.length ?? 0) >= 3;
   }
 
+  /** 实际渲染的课程：超过上限只取前 N 节，其余折叠为一行提示。 */
+  private visibleSlots(): DayViewSlot[] {
+    const all: DayViewSlot[] = this.view?.slots ?? [];
+    if (all.length <= MAX_VISIBLE_SLOTS_D) {
+      return all;
+    }
+    return all.slice(0, MAX_VISIBLE_SLOTS_D);
+  }
+
+  /** 被折叠隐藏的课程数（0 = 全部显示）。 */
+  private hiddenCount(): number {
+    const total: number = this.view?.slots?.length ?? 0;
+    return total > MAX_VISIBLE_SLOTS_D ? total - MAX_VISIBLE_SLOTS_D : 0;
+  }
+
   @Builder
   courseCard(slot: DayViewSlot, span: number) {
     if (this.isMergedSlot(slot)) {
@@ -400,6 +432,8 @@ struct ScheduleDayCard {
       }
       .width('100%')
       .layoutWeight(span)
+      // 封顶：只有 1 节时不让它独占整个列表撑成大方块；多节时均分高度低于上限不受影响。
+      .constraintSize({ maxHeight: BLOCK_MAX_HEIGHT_D })
       .margin({ top: 2, bottom: 2 })
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Center)
@@ -431,8 +465,11 @@ struct ScheduleDayCard {
           .layoutWeight(1)
           .alignItems(VerticalAlign.Center)
         } else {
-          Column({ space: 2 }) {
-            // 两节及以下（块高）：照抄 App 内课表页，课程名撑满、地点贴底
+          // 两节及以下：课名与教室成一组、整组垂直居中。
+          // ⚠️ 原来课名 layoutWeight(1)+TopStart、教室 BottomStart，一个贴顶一个贴底，
+          // 块高封顶后中间空出一大截 —— 课名看着太靠上、教室太靠下。去掉两端对齐后
+          // 整体居中，行距取 10vp（介于紧挨的 2vp 与贴顶贴底之间），不松不挤。
+          Column({ space: 10 }) {
             Text(slot.courseName)
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
@@ -440,8 +477,6 @@ struct ScheduleDayCard {
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
-              .layoutWeight(1)
-              .align(Alignment.TopStart)
             // 地点只在跨节课上显示：单节行高最小，塞地点会被裁成半行。
             if (slot.place.length > 0 && span > 1) {
               Text(slot.place)
@@ -450,10 +485,10 @@ struct ScheduleDayCard {
                 .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
-                .align(Alignment.BottomStart)
             }
           }
           .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Start)
         }
 
@@ -475,6 +510,8 @@ struct ScheduleDayCard {
     }
     .width('100%')
     .layoutWeight(span)
+    // 封顶：单节/少课时不撑满；多节均分低于上限时正常显示。
+    .constraintSize({ maxHeight: BLOCK_MAX_HEIGHT_D })
     // 块间距：上下各 2vp，相邻两块之间留一道细缝
     .margin({ top: 2, bottom: 2 })
     .padding({ left: 8, right: 8, top: 3, bottom: 3 })
@@ -541,11 +578,21 @@ struct ScheduleDayCard {
 
         // 课程列表
         Column({ space: 3 }) {
-          ForEach(this.view?.slots ?? [], (slot: DayViewSlot) => {
+          ForEach(this.visibleSlots(), (slot: DayViewSlot) => {
             this.courseCard(slot, this.spanOf(slot))
           }, (slot: DayViewSlot) =>
             // key 带 begin + 全身份：同一天可能有**同名同色**的两门实验班
             'd' + slot.begin + '-' + slot.end + '-' + slot.courseName + '-' + slot.place)
+
+          // 超过上限的课折叠为一行：点卡片跳 App 看全量（卡片不能滚动）。
+          if (this.hiddenCount() > 0) {
+            Text('还有 ' + this.hiddenCount() + ' 节课，点开查看')
+              .fontSize(11)
+              .fontColor(this.tSec())
+              .width('100%')
+              .textAlign(TextAlign.Center)
+              .margin({ top: 2 })
+          }
         }
         .width('100%')
         .layoutWeight(1)

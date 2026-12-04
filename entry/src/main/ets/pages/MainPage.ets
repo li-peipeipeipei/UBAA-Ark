@@ -3,6 +3,7 @@ import { StartupPrefetch } from '../common/StartupPrefetch';
 import { Toast } from '../common/Toast';
 import { NavHero } from '../common/NavHero';
 import { HeroMorph, KEY_HERO_PAGE_OPACITY, KEY_MORPH_TICK, MorphPhase, MorphRect } from '../common/HeroMorph';
+import { KEY_LOGOUT_REQUEST } from '../common/AccountEvents';
 import curves from '@ohos.curves';
 import { FEATURE_STACK, HOME_STACK, KEY_MAIN_TAB_INDEX, MINE_STACK, SCHEDULE_STACK } from '../common/NavStacks';
 import {
@@ -126,6 +127,18 @@ export struct MainPage {
 
 
   onLogout: () => void = () => {};
+
+  /**
+   * 二级页（其他设置 → 清除缓存并退出登录）发起的退出请求。
+   * 计数从 0 起，@Watch 不对初始值触发，不会在冷启动时误切登录页。
+   */
+  @StorageProp(KEY_LOGOUT_REQUEST) @Watch('onLogoutRequested') private logoutRequest: number = 0;
+
+  private onLogoutRequested(): void {
+    if (this.logoutRequest > 0) {
+      this.onLogout();
+    }
+  }
 
   private controller: HdsTabsController = new HdsTabsController();
   /**

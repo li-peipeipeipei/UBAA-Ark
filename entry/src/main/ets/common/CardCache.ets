@@ -313,6 +313,34 @@ export class CardCache {
   }
 
   /**
+   * 清空桌面卡片的**数据快照**（「清除缓存」设置项调用）。
+   *
+   * 保留 `card_form_ids` —— 那是用户已加桌的卡片实例 id，属于配置不是缓存；
+   * 删了卡片就再也收不到推送。只删数据 key，卡片下次刷新会重新构建 payload
+   * （读到空快照就显示占位，不会崩）。
+   */
+  static clearSnapshots(context: common.Context): void {
+    const store = CardCache.store(context);
+    if (store === null) {
+      return;
+    }
+    try {
+      const keys: string[] = [
+        KEY_SCHEDULE, KEY_TODAY, KEY_TODAY_SUMMARY, KEY_UPDATED_AT,
+        KEY_EXAM, KEY_WEEK_VIEW, KEY_DAY_VIEW
+      ];
+      for (let i = 0; i < keys.length; i++) {
+        store.deleteSync(keys[i]);
+      }
+      store.flush();
+      CardCache.invalidate(context);
+      logInfo('已清空桌面卡片数据快照');
+    } catch (error) {
+      logWarn('清空卡片快照失败：' + (error as Error).message);
+    }
+  }
+
+  /**
    * 三个功能卡共用的写入口。
    *
    * 统一在这里 `put + flush`：写完要落盘，卡片进程（另一个进程）才读得到 ——
