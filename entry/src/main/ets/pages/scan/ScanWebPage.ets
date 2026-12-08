@@ -38,8 +38,41 @@ export struct ScanWebPage {
   /** 系统深浅色（EntryAbility.onConfigurationUpdate 实时写入），用于网页反色与底部延伸块同步。 */
   @StorageProp('isDark') private isDark: boolean = false;
   @State private loadUrl: string = '';
+  /** 主资源加载失败说明；非空时改绘本地错误页，不露出 WebView 的灰色错误页。 */
+  @State private webError: string = '';
+  /** 重定向循环只自动重试一次，防止 CAS 与业务站之间反复踢皮球。 */
+  private redirectRetried: boolean = false;
 
-  private controller: webview.WebviewController = new webview.WebviewController();
+  /**
+   * Web 控制器由外壳 `ScanWebDestination` 传入并持有：返回键要在目的地层
+   * (`onBackPressed`) 读取 `accessBackward()` 决定「网页后退」还是「退出页面」，
+   * 两者必须是同一个 controller 实例。默认值仅用于独立预览。
+   */
+  controller: webview.WebviewController = new webview.WebviewController();
+
+  /**
+   * 深色模式修复：在文档根元素创建后、网页任何内容加载前，强制覆写
+   * `color-scheme: light !important`。
+   *
+   * 背景（官方文档「Web深色模式适配」表1）：forceDarkAccess 只转换「不支持深色
+   * 配色方案」的网页；若网页通过 `<meta name="color-scheme" content="light dark">`
+   * 或 CSS 声明支持深色，Web 会跳过整页的反色转换。图书馆座位预约站正是这种
+   * 情况——声明了支持深色却没有写 `@media(prefers-color-scheme: dark)` 样式，
+   * 于是系统深色下网页仍是白底黑字。
+   *
+   * 覆写为 light 后网页进入「不支持深色」状态，forceDarkAccess 的 Chromium
+   * 色值转换算法接管，高亮元素（白底）被转成深色，与系统主题一致。
+   * 浅色模式下 forceDarkAccess 本身不生效，这段注入无副作用。
+   */
+  private darkSchemeScripts: Array<ScriptItem> = [
+    {
+      script: '(function(){try{var d=document.documentElement;if(!d)return;' +
+        'var s=document.createElement("style");' +
+        's.textContent="html,:root{color-scheme:light !important}";' +
+        'd.appendChild(s)}catch(e){}})()',
+      scriptRules: ['*']
+    }
+  ];
 
   aboutToAppear(): void {
     this.prepare();
@@ -47,6 +80,7 @@ export struct ScanWebPage {
 
   private async prepare(): Promise<void> {
     const target = this.rawUrl.trim();
+    Logger.info('扫一扫：扫码地址 ' + target);
     if (target.length === 0) {
       Logger.warn('扫一扫：没有拿到网页地址');
       return;
@@ -60,6 +94,7 @@ export struct ScanWebPage {
       Logger.warn('扫一扫：地址改写失败，使用原地址 ' + (error as Error).message);
     }
     this.injectCookies(mode);
+    Logger.info('扫一扫：实际加载 ' + realUrl);
     // Cookie 注入必须在 Web 组件首次加载页面之前完成 —— 先算好地址再挂载 Web。
     this.loadUrl = realUrl;
   }
@@ -72,7 +107,7 @@ export struct ScanWebPage {
    * 2. 归属用 Cookie 自己的 domain 构造的 URL，而不是扫码地址 —— 校内站点
    *    之间会互相 302（如 CAS 中转），按 domain 注入才能让整条链路都带上。
    */
-  private injectCookies(mode: ConnectionMode): void {
+  private injectCookies(mode: ConnectionMode, ssoOnly: boolean = false): void {
     let jar: StoredCookie[] = [];
     try {
       jar = TokenStore.loadCookies(mode);
@@ -93,6 +128,12 @@ export struct ScanWebPage {
       }
       const domain: string = cookie.domain.replace(/^\./, '').toLowerCase();
       if (domain.length === 0) {
+        continue;
+      }
+      // 只保留统一认证域：业务站残留的 JSESSIONID 是 CAS 重定向死循环的常见
+      // 诱因（业务站不认旧会话 → 302 到 SSO → SSO 签票回跳 → 又不认），重试时
+      // 必须把它们剔除，让业务站从零建立会话。
+      if (ssoOnly && domain.indexOf('sso.buaa.edu.cn') < 0) {
         continue;
       }
       const path: string = cookie.path.length > 0 && cookie.path.charAt(0) === '/' ? cookie.path : '/';
@@ -119,14 +160,15 @@ export struct ScanWebPage {
         Logger.warn('扫一扫：Cookie ' + cookie.name + ' 注入失败 ' + (error as BusinessError).message);
       }
     }
-    Logger.info('扫一扫：已注入 ' + injected + ' 条会话 Cookie（路线 ' + mode + '）');
+    Logger.info('扫一扫：已注入 ' + injected + ' 条会话 Cookie（路线 ' + mode +
+      '，仅 SSO ' + ssoOnly + '）');
   }
 
   /** 原页面内容。下拉刷新由外层 `build()` 的 PullToRefresh 提供。 */
   @Builder
   pageContent() {
     Column() {
-      if (this.loadUrl.length > 0) {
+      if (this.loadUrl.length > 0 && this.webError.length === 0) {
         Web({ src: this.loadUrl, controller: this.controller })
           .width('100%')
           // 视口高度 = 外层高度 − 底部延伸块；网页自己的滚动区自然止于底栏上沿。
@@ -139,6 +181,9 @@ export struct ScanWebPage {
           .backgroundColor(this.isDark ? Color.Black : Color.White)
           .domStorageAccess(true)
           .javaScriptAccess(true)
+          // 文档创建时注入 color-scheme 覆写，让 forceDarkAccess 接管反色（见
+          // darkSchemeScripts 注释）。必须在 Web 加载前挂上，reload 后也会自动重注入。
+          .javaScriptOnDocumentStart(this.darkSchemeScripts)
           .mixedMode(MixedMode.All)
           .metaViewport(true)
           .zoomAccess(false)
@@ -152,8 +197,33 @@ export struct ScanWebPage {
             Logger.info('扫一扫：网页加载完成 ' + (event ? event.url : ''));
           })
           .onErrorReceive((event: OnErrorReceiveEvent) => {
-            if (event.error !== undefined) {
-              Logger.warn('扫一扫：资源加载失败 ' + event.error.getErrorInfo());
+            if (event.error === undefined) {
+              return;
+            }
+            const info: string = event.error.getErrorInfo();
+            const mainFrame: boolean = event.request !== undefined && event.request.isMainFrame();
+            Logger.warn('扫一扫：资源加载失败 ' + info + '（主资源 ' + mainFrame + '）');
+            if (!mainFrame || info.indexOf('TOO_MANY_REDIRECTS') < 0) {
+              return;
+            }
+            if (this.redirectRetried) {
+              this.webError = '网页重定向次数过多，请稍后重试';
+              return;
+            }
+            this.redirectRetried = true;
+            // CAS 死循环多为业务站残留 Cookie 与统一认证互相踢皮球：
+            // 清掉 WebView 全部 Cookie，只注入 SSO 会话，让业务站重新换票。
+            try {
+              webview.WebCookieManager.clearAllCookiesSync();
+            } catch (error) {
+              Logger.warn('扫一扫：清理 Cookie 失败 ' + (error as BusinessError).message);
+            }
+            this.injectCookies(TokenStore.getConnectionMode(), true);
+            try {
+              this.controller.loadUrl(this.loadUrl);
+            } catch (error) {
+              this.webError = '网页加载失败，请重试';
+              Logger.warn('扫一扫：重试加载失败 ' + (error as BusinessError).message);
             }
           })
 
@@ -165,6 +235,25 @@ export struct ScanWebPage {
           .width('100%')
           .height(AppSize.contentBottomInset > 50 ? AppSize.contentBottomInset - 16 : AppSize.contentBottomInset)
           .backgroundColor(this.isDark ? Color.Black : Color.White)
+      } else if (this.webError.length > 0) {
+        // 本地错误页：不能露出 WebView 自带的灰色错误页（深色反色后几乎看不见字）。
+        Column({ space: 12 }) {
+          Text('网页加载失败')
+            .fontSize(18)
+            .fontColor(AppColor.textPrimary)
+          Text(this.webError)
+            .fontSize(14)
+            .fontColor(AppColor.textSecondary)
+          Button('重新加载')
+            .fontSize(14)
+            .onClick(() => {
+              // 卸载错误页 → Web 按原地址重新挂载；Cookie 已在自动重试时清理为仅 SSO。
+              this.webError = '';
+            })
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
       } else {
         Column({ space: 12 }) {
           Text('无法打开这个二维码')

@@ -23,7 +23,7 @@ MAT = os.path.join(ROOT, 'docs', 'deploy', 'authorization-materials')
 BUILD = os.path.join(MAT, 'build')
 
 FILES = [
-    ('授权书-软件著作权授权发行书.md', '01-授权书-软件著作权授权发行书.pdf', '授权发行书'),
+    ('UBAA-原开发组授权书.md', '01-UBAA原开发组授权书.pdf', 'UBAA 原开发组授权书'),
     ('README-材料说明.md', '04-材料说明.pdf', None),
     (None, '02-MIT许可证-LICENSE.pdf', None),
     (None, '03-隐私政策.pdf', None),
@@ -43,10 +43,15 @@ def render(src_md, dst_pdf, title=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--out', default=os.path.join(MAT, '授权材料-UBAA.zip'))
+    ap.add_argument('--out', default=os.path.join(MAT, '授权材料-UBAA-Ark.zip'))
     args = ap.parse_args()
 
     os.makedirs(BUILD, exist_ok=True)
+    expected = {dst for _, dst, _ in FILES} | {'05-上游同意上架的书面回复.pdf'}
+    for stale in os.listdir(BUILD):
+        if stale.lower().endswith('.pdf') and stale not in expected:
+            os.remove(os.path.join(BUILD, stale))
+            print(f'移除过期文件: {stale}')
     print('渲染 PDF：')
     for src_name, dst_name, title in FILES:
         if src_name:
@@ -56,7 +61,7 @@ def main():
                    'MIT License')
         elif dst_name.startswith('03-隐私'):
             render(os.path.join(ROOT, 'docs', 'legal', 'privacy-policy.md'),
-                   os.path.join(BUILD, dst_name), 'UBAA 隐私政策')
+                   os.path.join(BUILD, dst_name), 'UBAA Ark 隐私政策')
 
     print('\n打包：')
     files = sorted(f for f in os.listdir(BUILD) if f.lower().endswith('.pdf'))
@@ -67,9 +72,10 @@ def main():
 
     size = os.path.getsize(args.out) / 1024 / 1024
     print(f'\n{args.out}\n{len(files)} 个文件，{size:.2f} MB')
-    print('\n⚠️ 上传前请补齐：')
-    print('   1) 05-上游同意上架邮件.pdf（上游回复原文截图转 PDF）')
-    print('   2) 01-授权书 的签字盖章版（替换包内未签字版）')
+    print('\n⚠️ 上传前请补齐（详见 docs/deploy/upstream-authorization-fix.md）：')
+    print('   1) 01-UBAA原开发组授权书.pdf 换成上游手写签名/盖章后的扫描件')
+    print('   2) 加入 05-上游同意上架的书面回复.pdf（含发送人与时间）')
+    print('   注意：本脚本会重渲染 01，请勿在跑脚本后才放入签署版而不重新打包。')
     return 0
 
 

@@ -7,8 +7,9 @@
 > 1. **两份协议链接都已生成**（⚠️ 来源不同，别填反）：
 >    - 隐私政策 URL：`https://agreement-drcn.hispace.dbankcloud.cn/index.html?lang=zh&agreementId=2085146074820909824`
 >      （协议服务 → 隐私托管的华为链接。⚠️ 生成页有两处需回协议服务修正：收集范围多勾了剪贴板/图片等、存储期限填成"无的服务器"，改完链接不变。）
->    - 用户协议 URL：`https://li-peipeipeipei.github.io/UBAA-HarmonyOS/`
->      （自建 GitHub Pages 链接，已验证可打开、无占位符。用户协议华为不托管正文，须自建页面托管。）
+>    - 用户协议 URL：🔴 **待改**——原 `https://li-peipeipeipei.github.io/UBAA-HarmonyOS/` 已导致 2026-12-08 审核驳回（GitHub Pages 国内打不开，测试步骤「用户协议一直处于加载中」）。
+>      修法见 `docs/deploy/agreement-link-fix.md`：优先换成华为协议服务的 `agreement-drcn` 官方托管链接；
+>      若协议服务只接受外部 URL，改用腾讯 EdgeOne Pages 等国内可直连托管（`site/index.html` 已备好）。
 > 2. **测试账号可用** —— 审核员要能真的登进来看功能。
 
 ---
@@ -221,22 +222,30 @@ python D:\0001\UBAA-HarmonyOS\docs\deploy\tools\prep-screenshots.py D:\0001\shot
 
 ### 3. 版权授权书（软著方授权发行方，如自研可不提供）
 
-⚠️ 我们属于**衍生开发**（上游 MIT 开源项目 + 上游书面同意上架），建议提供。
-内容：上游项目方同意上架的书面回复原文 + 双方确认的授权范围。
+🔴 **2026-12-09 审核驳回项**：原文「应用因缺少资质证明文件暂无法通过审核。修改建议：需补充提交《UBAA原开发组授权书》」。
+本应用属衍生开发，必须上传上游开发组签署的授权书——此前包里的未签字草稿不满足要求。
+
+上传路径：**开发者管理 → 总览所有应用 → 对应应用 → 分发 → 版本信息 → 版权信息**。
+按后台实际显示的控件上传：若有「版权授权书」单文件栏，直接上传已签署的 `01-UBAA原开发组授权书.pdf`；
+若只有「授权书及其他材料」zip 栏，则把签署版放进 zip 首位上传。
+
+签署版必须由上游按 `docs/deploy/upstream-authorization-fix.md` 补齐：
+授权方真实姓名/组织全称、真实签名或公章、明确起止日期、应用名 `UBAA Ark`（与 AGC 逐字一致）、
+包名 `com.ubaa.app`；个人签署还需附身份证正反面扫描件。不得自签或代签。
 
 ### 4. 授权书及其他材料（zip ≤200 MB，≤200 个文件，层级 ≤3 层）
 
-✅ 把以下打包上传：
+✅ 直接用 `docs/deploy/authorization-materials/授权材料-UBAA-Ark.zip`（重新生成版）：
 
 | 文件 | 来源 |
 | --- | --- |
-| 上游同意上架的邮件截图（PDF/图片） | 你收到的回复，存 `docs/deploy/upstream-permission.pdf` |
-| MIT 许可证文本 | 仓库根目录 `LICENSE` |
-| 应用内开源许可页导出的截图 | `LicensePage.ets` 页面 |
-| 隐私政策托管页截图 | 协议服务生成后截图 |
-| 本项目 README / 非官方声明页截图 | `AboutPage.ets` 的「关于本应用」 |
+| `01-UBAA原开发组授权书.pdf` | 由 `UBAA-原开发组授权书.md` 生成，**须替换为上游签署扫描版** |
+| `02-MIT许可证-LICENSE.pdf` | 仓库根目录 `LICENSE` |
+| `03-隐私政策.pdf` | `docs/legal/privacy-policy.md` |
+| `04-材料说明.pdf` | 包内 `README-材料说明.md` |
+| `05-上游同意上架的书面回复.pdf` | 你自行补入：邮件/聊天原文截图转 PDF，保留发送人与时间 |
 
-> ⚠️ zip 只能放 JPG / JPEG / BMP / PDF，层级最多三层。
+> ⚠️ zip 只能放 JPG / JPEG / BMP / PDF，层级最多三层。旧包 `授权材料-UBAA.zip` 已作废，勿上传。
 
 ---
 

@@ -48,7 +48,7 @@ export class AppConfig {
    * 现在启动时由 `EntryAbility` 用 `bundleManager` 读安装包里的真实 `versionName`
    * 覆盖（见 `applyVersionName`），这里的字面量只作为读取失败时的兜底。
    */
-  static APP_VERSION: string = '0.9.2';
+  static APP_VERSION: string = '0.9.3';
 
   /** 用安装包里真实的 versionName 覆盖上面的兜底值（启动时调用一次）。 */
   static applyVersionName(versionName: string): void {

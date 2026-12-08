@@ -166,6 +166,68 @@ function splitCells(row: string): Map<string, string> {
   return cells;
 }
 
+/**
+ * 栈式切出 `html` 里 `tag` 的**顶层**出现：嵌套的同名标签被吞进父片段，不单独切出。
+ *
+ * ⚠️ 不能用非贪婪正则：产品行的 `<td>` 里嵌着套餐子表（`<table>` / `<tr>` / `<td>` 全套），
+ * 正则 `/<tr…>[\s\S]*?<\/tr>/` 会在子表第一个 `</tr>` 处收尾，把外层产品行截断。
+ * 这与上游 Rust 的 `tbody > tr` + `belongs_to_table`（只取直接子行）语义一致。
+ */
+function topLevelTags(html: string, tag: string): string[] {
+  const out: string[] = [];
+  const open: string = '<' + tag;
+  const close: string = '</' + tag + '>';
+  const openLen: number = open.length;
+  const closeLen: number = close.length;
+  const n: number = html.length;
+  let i: number = 0;
+  while (i < n) {
+    const start: number = html.indexOf(open, i);
+    if (start < 0) {
+      break;
+    }
+    const after: string = start + openLen < n ? html.charAt(start + openLen) : '>';
+    if (after !== '>' && after !== ' ' && after !== '\t' && after !== '\n' && after !== '\r') {
+      i = start + openLen;
+      continue;
+    }
+    const openEnd: number = html.indexOf('>', start);
+    if (openEnd < 0) {
+      break;
+    }
+    let depth: number = 1;
+    let p: number = openEnd + 1;
+    let end: number = -1;
+    while (p < n) {
+      const nextClose: number = html.indexOf(close, p);
+      if (nextClose < 0) {
+        break;
+      }
+      const nextOpen: number = html.indexOf(open, p);
+      if (nextOpen >= 0 && nextOpen < nextClose) {
+        const c: string = nextOpen + openLen < n ? html.charAt(nextOpen + openLen) : '>';
+        if (c === '>' || c === ' ' || c === '\t' || c === '\n' || c === '\r') {
+          depth++;
+          p = nextOpen + openLen;
+          continue;
+        }
+      }
+      depth--;
+      if (depth === 0) {
+        end = nextClose + closeLen;
+        break;
+      }
+      p = nextClose + closeLen;
+    }
+    if (end < 0) {
+      break;
+    }
+    out.push(html.substring(start, end));
+    i = end;
+  }
+  return out;
+}
+
 /** 取某段 HTML 里第一个 `<button>…</button>` 的纯文本。 */
 function buttonText(html: string): string {
   const found: RegExpMatchArray | null = html.match(/<button[^>]*>([\s\S]*?)<\/button>/);
@@ -352,8 +414,9 @@ export class LocalCampusService {
    * 显示一个猜出来的数比报错更糟。
    */
   private static parseTraffic(html: string): NetworkProductUsage[] {
-    const tables: RegExpMatchArray | null = html.match(/<table[^>]*>[\s\S]*?<\/table>/g);
-    if (tables === null) {
+    const tables: string[] = topLevelTags(html, 'table');
+    Logger.info('网费诊断2 tables=' + tables.length.toString());
+    if (tables.length === 0) {
       throw invalid();
     }
     for (let t = 0; t < tables.length; t++) {
@@ -363,12 +426,19 @@ export class LocalCampusService {
         continue;
       }
       const rows: string[] = LocalCampusService.rowBodies(table);
+      Logger.info('网费诊断2 表' + t.toString() + ' 命中列=' + columns.size.toString() +
+        ' 行数=' + rows.length.toString());
       const products: NetworkProductUsage[] = [];
       for (let r = 0; r < rows.length; r++) {
         const cells: Map<string, string> = LocalCampusService.rowCells(rows[r]);
         if (cells.size === 0) {
           continue;
         }
+        Logger.info('网费诊断2 行' + r.toString() + ' 格数=' + cells.size.toString() +
+          ' 名=' + (cells.get(columns.get(LABEL_PRODUCT) as string) ?? '').substring(0, 30) +
+          ' 用=' + (cells.get(columns.get(LABEL_USED) as string) ?? '').substring(0, 20) +
+          ' 免=' + (cells.get(columns.get(LABEL_FREE) as string) ?? '').substring(0, 20) +
+          ' 计=' + (cells.get(columns.get(LABEL_BILLABLE) as string) ?? '').substring(0, 20));
         const name: string = cells.get(columns.get(LABEL_PRODUCT) as string) ?? '';
         if (name.length === 0 || name.length > 512) {
           throw invalid();
@@ -454,35 +524,38 @@ export class LocalCampusService {
     return columns;
   }
 
-  /** 取 `tbody` 里的每个 `<tr>` 片段。 */
+  /**
+   * 取产品表的每个 `<tr>` 片段（含其内嵌套餐子表，整行不截断）。
+   *
+   * ⚠️ 2026-12-09 修复：原来用 `<tbody>…</tbody>` + `/<tr…>[\s\S]*?<\/tr>/g`，
+   * 遇到「产品名称」单元格里的套餐子表时，会在子表的 `</tr>` 处提前收尾，
+   * 把外层产品行切碎 → `rowCells` 只拿到半行 → `amountOf` 拿到空串 → 结构异常。
+   * 改用栈式 `topLevelTags` 只切顶层 tr，子表整段留在父行里，交给 `packageFlows`。
+   */
   private static rowBodies(table: string): string[] {
-    const tbody: RegExpMatchArray | null = table.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/);
-    if (tbody === null) {
-      return [];
-    }
-    const trs: RegExpMatchArray | null = tbody[1].match(/<tr[^>]*>[\s\S]*?<\/tr>/g);
-    return trs === null ? [] : trs;
+    return topLevelTags(table, 'tr');
   }
 
-  /** 一行里 `td[data-col-seq]` → seq 到文本的映射。 */
+  /**
+   * 一行里 `td[data-col-seq]` → seq 到文本的映射。
+   *
+   * ⚠️ 2026-12-08 修复「网费页面结构异常」：上游流量表的「套餐详情」列**内嵌了一张子表**，
+   * 子表的 `<td data-col-seq>` 编号会与外层产品行撞号（如都含 1、2、3…）。
+   * 正则 `/<td…>[\s\S]*?<\/td>/g` 非贪婪，外层 td 的内容会把子表整段吞进去，
+   * 再用 `cells.set` 后写覆盖先写 → 产品名/流量列取到子表单元格 → `amountOf` 解析失败。
+   *
+   * 上游 Rust 用 scraper DOM 的 `cell.parent() == row` 只取当前行的直接子 td；
+   * 这里用正则无法判父子，改用**同 seq 只保留首次出现**：外层产品行的 td 总在子表之前，
+   * 首次命中的就是正确值，子表的撞号 td 一律忽略。
+   */
   private static rowCells(row: string): Map<string, string> {
+    // 用栈式 splitCells（只取当前行直接子 td、穿透嵌套子表），再统一转纯文本。
+    // 原来这里用正则 + cells.has 去重，但正则会先被嵌套 td 截断，撞号去重救不回来。
+    const raw: Map<string, string> = splitCells(row);
     const cells: Map<string, string> = new Map<string, string>();
-    const tds: RegExpMatchArray | null = row.match(/<td([^>]*)>([\s\S]*?)<\/td>/g);
-    if (tds === null) {
-      return cells;
-    }
-    for (let i = 0; i < tds.length; i++) {
-      const raw: string = tds[i];
-      const open: RegExpMatchArray | null = raw.match(/^<td([^>]*)>/);
-      if (open === null) {
-        continue;
-      }
-      const seq: string = colSeqOf(open[1]);
-      if (seq.length === 0) {
-        continue;
-      }
-      cells.set(seq, cellText(raw));
-    }
+    raw.forEach((html: string, seq: string) => {
+      cells.set(seq, cellText(html));
+    });
     return cells;
   }
 

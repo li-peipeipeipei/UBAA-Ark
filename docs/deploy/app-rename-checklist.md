@@ -59,7 +59,7 @@
 
 | 项 | 位置 | 说明 |
 |---|---|---|
-| 截图品牌小字 | `docs/deploy/shots-config.json`、`shots-config-tablet.json` 的 `brand` 字段（现值 `UBAA 鸿蒙版`，共 12 处） | 改为新品牌字后，**重新合成全部 18 张介绍图**（手机 App Store 6 + 手机 AGC 6 + 平板 6） |
+| 截图品牌小字 | `docs/deploy/shots-config.json`、`shots-config-tablet.json` 的 `brand` 字段（2026-12-04 起现值 `UBAA Ark 鸿蒙特别版`，共 12 处，18 张成品图已同步） | 以后再改品牌字：改配置后用 `tools/retext-brand.py` 分三套版式无损重绘成品图，无需原始带壳截图 |
 | 应用介绍 | `docs/deploy/store-description.md`、`store-listing.md`、`agc-form-fill.md` | 把作为「本应用名」的 UBAA 换成新名；「基于 UBAA（MIT）开发」那句保留 |
 | 一句话简介 | `store-listing.md`、`agc-form-fill.md` | 现值「北航课表成绩图书馆，一站式查询」，检查是否要带新名（≤17 字） |
 

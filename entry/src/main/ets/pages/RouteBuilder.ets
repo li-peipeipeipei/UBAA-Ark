@@ -1,10 +1,13 @@
 import {
   HdsNavDestination,
   HdsNavigationTitleBarOptions,
+  TitleBarContentOptions,
   ScrollEffectType,
   hdsMaterial
 } from '@kit.UIDesignKit';
 import { AppRouter, RouteName } from '../common/AppRouter';
+import { webview } from '@kit.ArkWeb';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { systemBarStyleFor, currentIsDark } from '../common/ImmersiveUtil';
 import { NativeHeroDest } from '../components/NativeHeroDest';
 import { AppColor } from '../components/AppTheme';
@@ -44,6 +47,7 @@ import { IconSwitchPage } from './mine/IconSwitchPage';
 import { PrivacyPage } from './mine/PrivacyPage';
 import { LicensePage } from './mine/LicensePage';
 import { ScanWebPage } from './scan/ScanWebPage';
+import { SpocWebController } from './spoc/SpocWebPage';
 import { WidePlaceholder } from '../components/WidePlaceholder';
 import { WIDE_PLACEHOLDER_ROUTE } from '../common/AppRouter';
 
@@ -86,6 +90,122 @@ struct GradeDestination {
 }
 
 /**
+ * 扫一扫网页的 NavDestination 外壳。
+ *
+ * 与 GradeDestination 同理做成独立组件：返回键要读取 Web 的历史栈
+ * （`controller.accessBackward()`）决定「网页内后退一级」还是「退出整个页面」，
+ * WebviewController 必须和 HdsNavDestination 在同一组件实例里持有，
+ * 全局 @Builder（routeBuilder）里没有可持有的组件实例。
+ */
+@Component
+struct ScanWebDestination {
+  stack: NavPathStack = new NavPathStack();
+  private controller: webview.WebviewController = new webview.WebviewController();
+  /** 标题栏返回键已直接退出，防止 HDS 再派发一次 onBackPressed 连退两级。 */
+  private titleBackExiting: boolean = false;
+
+  build() {
+    HdsNavDestination() {
+      DestShell({ stack: this.stack }) {
+        ScanWebPage({ controller: this.controller })
+      }
+    }
+    // 左上角返回键：直接退出整个网页（不走网页历史）。
+    .titleBar(destTitleBar('扫一扫', () => {
+      this.titleBackExiting = true;
+      AppRouter.back(this.stack);
+    }))
+    .systemBarStyle(systemBarStyleFor(currentIsDark()), systemBarStyleFor(currentIsDark()))
+    // 系统返回键 / 侧滑返回：网页有历史就后退一级（消费事件），
+    // 没有历史（第一页）才退出整个页面。官方 ArkWeb FAQ「NavDestination 中用
+    // onBackPressed 拦截返回实现 H5 逐级后退」的标准做法。
+    .onBackPressed(() => {
+      if (this.titleBackExiting) {
+        this.titleBackExiting = false;
+        return true;
+      }
+      try {
+        if (this.controller.accessBackward()) {
+          this.controller.backward();
+          Logger.info('扫一扫：返回键 → 网页后退一级');
+          return true;
+        }
+      } catch (error) {
+        // controller 尚未绑定 Web（页面刚创建、Web 还没挂载）时 accessBackward
+        // 会抛异常，此时按无历史处理，正常退出页面。
+        Logger.warn('扫一扫：后退判断失败 ' + (error as BusinessError).message);
+      }
+      AppRouter.back(this.stack);
+      return true;
+    })
+    // 目的地必须铺本页底色，避免 HDS 标题栏转场收尾重采样闪上一页（同其它二级页）。
+    .backgroundColor(AppColor.pageBackground)
+  }
+}
+
+/**
+ * SPOC 网页提交页的系统返回处理（HDS 版与原生版两处 onBackPressed 共用）。
+ *
+ * 有网页历史 → backward() 退回网页上一级并消费事件；无历史 / controller 未就绪
+ * → 由调用方 AppRouter.back 退出整个页面。controller 由 SpocWebPage 在
+ * aboutToAppear 里注册到 SpocWebController.current。
+ * 返回 true 表示「已处理，调用方不要再退出页面」。
+ */
+function spocWebBackHandled(): boolean {
+  try {
+    const controller: webview.WebviewController | undefined = SpocWebController.current;
+    if (controller !== undefined && controller.accessBackward()) {
+      controller.backward();
+      Logger.info('SPOC 网页提交：返回键 → 网页后退一级');
+      return true;
+    }
+  } catch (error) {
+    // controller 未绑定 Web（页面刚创建）时 accessBackward 会抛异常 → 按无历史处理。
+    Logger.warn('SPOC 网页提交：后退判断失败 ' + (error as BusinessError).message);
+  }
+  return false;
+}
+
+/**
+ * SPOC 网页提交页的 HDS 版外壳（平板宽屏）。
+ *
+ * 与 ScanWebDestination 同构：左上角返回键直接退出整个网页；
+ * 系统返回键 / 侧滑交给 onBackPressed 逐级后退。controller 仍由
+ * SpocWebPage 注册到 SpocWebController.current，外壳不重复持有。
+ */
+@Component
+struct SpocWebDestination {
+  stack: NavPathStack = new NavPathStack();
+  /** 标题栏返回键已直接退出，防止 HDS 再派发一次 onBackPressed 连退两级。 */
+  private titleBackExiting: boolean = false;
+
+  build() {
+    HdsNavDestination() {
+      DestShell({ stack: this.stack }) {
+        SpocWebPage({ stack: this.stack })
+      }
+    }
+    .titleBar(destTitleBar('网页提交', () => {
+      this.titleBackExiting = true;
+      AppRouter.back(this.stack);
+    }))
+    .systemBarStyle(systemBarStyleFor(currentIsDark()), systemBarStyleFor(currentIsDark()))
+    .onBackPressed(() => {
+      if (this.titleBackExiting) {
+        this.titleBackExiting = false;
+        return true;
+      }
+      if (spocWebBackHandled()) {
+        return true;
+      }
+      AppRouter.back(this.stack);
+      return true;
+    })
+    .backgroundColor(AppColor.pageBackground)
+  }
+}
+
+/**
  * 全局路由表（供四个页签的 HdsNavigation 共用）。
  *
  * 二级页面用 **HdsNavDestination**（而不是原生 NavDestination），原因有三：
@@ -95,7 +215,13 @@ struct GradeDestination {
  *      （原生 NavDestination 会直接把标题压在状态栏时钟上）；
  *   3. 返回按钮沿用 HDS 规范样式，与系统应用一致。
  */
-function destTitleBar(title: string): HdsNavigationTitleBarOptions {
+function destTitleBar(title: string, backExit?: () => void): HdsNavigationTitleBarOptions {
+  // backExit 只给网页类二级页用：标题栏左上角返回键直接退出整个页面，
+  // 系统返回键 / 侧滑仍由目的地的 onBackPressed 走网页逐级后退。
+  const content: TitleBarContentOptions = { title: { mainTitle: title } };
+  if (backExit !== undefined) {
+    content.backIcon = { action: backExit };
+  }
   return {
     avoidLayoutSafeArea: true,
     // 组件级安全区：标题栏的材质底板连状态栏一起覆盖，标题文字仍从状态栏下沿开始。
@@ -118,11 +244,7 @@ function destTitleBar(title: string): HdsNavigationTitleBarOptions {
         materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
       }
     },
-    content: {
-      title: {
-        mainTitle: title
-      }
-    }
+    content: content
   };
 }
 
@@ -729,37 +851,15 @@ export function routeBuilder(name: string, param: object, stack: NavPathStack) {
     // 既不挡内容穿入标题栏，又保证任何一帧的采样源都是本页自己的底色。
     .backgroundColor(AppColor.pageBackground)
   } else if (name === RouteName.SCAN_WEB) {
-    // 扫一扫打开的网页：标题栏沿用 HDS 官方沉浸光感（含系统返回按钮），
-    // 内容区交给 Web 铺满。手机全屏；平板横屏的左侧导航避让由 MainPage 的
-    // HdsTabs padding 统一处理，这里不重复留白。
-    HdsNavDestination() {
-      DestShell({ stack: stack }) {
-        ScanWebPage()
-      }
-    }
-    .titleBar(destTitleBar('扫一扫'))
-    .systemBarStyle(systemBarStyleFor(currentIsDark()), systemBarStyleFor(currentIsDark()))
-    .onBackPressed(() => {
-      AppRouter.back(stack);
-      return true;
-    })
-    .backgroundColor(AppColor.pageBackground)
+    // 扫一扫打开的网页：交给 ScanWebDestination 外壳（持有 Web controller，
+    // 返回键先走网页历史后退、到第一页才退出）。标题栏沿用 HDS 沉浸光感，
+    // 平板横屏左侧导航避让由 MainPage 的 HdsTabs padding 处理。
+    ScanWebDestination({ stack: stack })
   } else if (name === RouteName.SPOC_WEB) {
-    // SPOC 网页提交：与扫一扫网页完全同构——HDS 官方标题栏（含系统返回键），
-    // 进出走 AppRouter.push/back 的系统右滑入/右滑出。平板横屏的左侧导航避让
+    // SPOC 网页提交：与扫一扫网页同构——HDS 官方标题栏（含系统返回键），
+    // 左上角返回键直接退出，系统返回/侧滑逐级后退。平板横屏的左侧导航避让
     // 由 MainPage 的 HdsTabs padding 统一处理，这里不重复留白。
-    HdsNavDestination() {
-      DestShell({ stack: stack }) {
-        SpocWebPage({ stack: stack })
-      }
-    }
-    .titleBar(destTitleBar('网页提交'))
-    .systemBarStyle(systemBarStyleFor(currentIsDark()), systemBarStyleFor(currentIsDark()))
-    .onBackPressed(() => {
-      AppRouter.back(stack);
-      return true;
-    })
-    .backgroundColor(AppColor.pageBackground)
+    SpocWebDestination({ stack: stack })
   } else if (name === WIDE_PLACEHOLDER_ROUTE) {
     // Split 右栏栈空时的占位页；非分栏形态从不 push 这个名字。
     // hideBackButton：占位页不是真实页面，给它一个「返回」按钮没有语义，
@@ -1008,6 +1108,8 @@ export function nativeFeatureRoute(name: string, param: object, stack: NavPathSt
         hero: false,
         routeName: RouteName.SPOC_WEB,
         stack: stack,
+        // 标题栏返回按钮：直接退出整个网页，不走网页历史。
+        // 系统返回键 / 侧滑由下方 onBackPressed 逐级后退。
         onBack: () => {
           AppRouter.back(stack);
         }
@@ -1015,7 +1117,11 @@ export function nativeFeatureRoute(name: string, param: object, stack: NavPathSt
     }
     .hideTitleBar(true)
     .systemBarStyle(systemBarStyleFor(currentIsDark()))
+    // 系统返回键 / 侧滑返回：同上，先走网页历史。
     .onBackPressed(() => {
+      if (spocWebBackHandled()) {
+        return true;
+      }
       AppRouter.back(stack);
       return true;
     })

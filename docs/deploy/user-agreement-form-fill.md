@@ -1,12 +1,19 @@
 # 协议服务 · 用户协议逐项填写稿
 
+> 🔴 **2026-12-08 驳回更新**：本文下方 GitHub Pages 方案已导致审核驳回「用户协议一直处于加载中」（GitHub Pages 国内打不开）。
+> **请先看 `docs/deploy/agreement-link-fix.md`**，优先把用户协议迁到华为协议服务的 `agreement-drcn` 官方托管链接；
+> 只有协议服务确认只能填外部 URL 时，才用本文的托管方案（且不要再用 GitHub Pages，改用腾讯 EdgeOne Pages 等国内可直连托管）。
+> 本文件其余内容保留作为字段填写参考。
+
 > 目标：在 AGC 协议服务里新建一份「用户协议」，拿到一个公开 HTTPS 链接，填到 AGC 版本信息的「用户协议 URL」。  
 > ⚠️ **机制与隐私政策不同**：隐私政策用华为在线标准模板填内容、华为自动生成 `agreement-drcn` 托管链接；  
 > **用户协议的「协议链接」字段是必填的外部 URL**，华为不托管正文——需要自己做一个协议网页并托管，拿到公开 HTTPS 链接填进去。  
 > 官方帮助文档原文：「弹出窗口，协议类型选用户协议，填写协议相关信息」；新建协议接口字段名为 `userAgreementUrl`，值为外部网址。  
-> 协议网页已备好：`site/index.html`（基于华为参考模板样式，填入 UBAA 用户协议正文），正文原文另存于 `docs/deploy/authorization-materials/用户协议-UBAA.md`，两处内容需一致。
+> 协议网页已备好：`site/index.html`（基于华为参考模板样式，填入用户协议正文），正文原文另存于 `docs/deploy/authorization-materials/用户协议-UBAA.md`，两处内容需一致。**2026-12-08 起正文标题/应用名统一为「UBAA Ark」**（仅「基于开源项目 UBAA（MIT License）」一处保留上游项目名）。
 >
-> ✅ **已部署并验证**：GitHub Pages 链接 `https://li-peipeipeipei.github.io/UBAA-HarmonyOS/` 已公开可访问，标题「UBAA 用户协议」、七章齐全、无 `XXXX` 占位符。AGC「协议链接」字段直接填这个地址。
+> ⚠️ GitHub Pages 链接（**国内打不开，是本次驳回根因，不要填进 AGC**）：仓库已改名，域名随之变更——
+> 旧 `https://li-peipeipeipei.github.io/UBAA-HarmonyOS/` 已 404；新 `https://li-peipeipeipei.github.io/UBAA-Ark/` 已于 2026-12-08 同步为「UBAA Ark 用户协议」、七章齐全（仍不建议用于 AGC）。
+> **AGC 用户协议链接请用 `docs/deploy/agreement-link-fix.md` 的方案**：华为协议服务 agreement-drcn 链接，或 EdgeOne Pages（`docs/deploy/edgeone-pages-deploy.md`）。
 
 ---
 

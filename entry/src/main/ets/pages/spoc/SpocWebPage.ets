@@ -5,6 +5,21 @@ import { AppColor, AppSize } from '../../components/AppTheme';
 import { PullToRefresh } from '../../components/PullToRefresh';
 
 /**
+ * SPOC 网页 Web 控制器的模块级中转。
+ *
+ * 为什么不用组件传参：SPOC_WEB 在两套路由表里都出现（HDS 版 routeBuilder /
+ * 原生版 nativeFeatureRoute），原生版内容还要经 NativeHeroDest → FeatureDestBody
+ * 间接渲染，路由外壳的 `onBackPressed` 与真正持有 Web 的 SpocWebPage 隔着两层，
+ * 拿不到 controller。返回键要判断「网页是否还有历史可后退」，故用一个模块级
+ * 静态引用把当前活跃页面的 controller 暴露给外壳（与 JudgeNav / IhomeNav 同款）。
+ *
+ * SPOC_WEB 一次只打开一个、且两套路由分支按设备形态互斥，不存在两个实例并存覆盖。
+ */
+export class SpocWebController {
+  static current: webview.WebviewController | undefined = undefined;
+}
+
+/**
  * SPOC 网页提交的全屏 Web 二级页。
  *
  * ## 为什么是二级页（而不是浮层）
@@ -41,6 +56,11 @@ export struct SpocWebPage {
 
   private controller: webview.WebviewController = new webview.WebviewController();
   private detailLoaded: boolean = false;
+
+  aboutToAppear(): void {
+    // 注册给路由外壳的 onBackPressed 读取（网页历史后退判断）。
+    SpocWebController.current = this.controller;
+  }
 
   /** 原页面内容。下拉刷新由外层 `build()` 的 PullToRefresh 提供。 */
   @Builder

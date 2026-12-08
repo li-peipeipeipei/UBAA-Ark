@@ -195,7 +195,9 @@ def render_agc_phone(item, shot_path, size=(1080, 1920), use_frame=True, do_unca
     blue_first = item.get('tone', 'gray-first') == 'blue-first'
     c_first, c_second = (BRAND_BLUE, TITLE_DARK) if blue_first else (TITLE_DARK, BRAND_BLUE)
 
-    y = int(H * 0.048)
+    # 文字块整体下移，使中心落在「画布上沿」与「手机上沿」的中点：
+    # 文字块原中心 ≈ 0.112H，手机上沿 = 0.315H → 中点 0.1575H，下移 0.046H。
+    y = int(H * 0.094)
     text(d, (W // 2, y), item.get('brand', 'UBAA'), font(FONT_BOLD, 40), BRAND_BLUE)
 
     y += int(H * 0.042)

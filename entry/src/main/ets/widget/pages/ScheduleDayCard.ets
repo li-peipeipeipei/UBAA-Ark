@@ -457,9 +457,12 @@ struct ScheduleDayCard {
               Text(slot.place)
                 .fontSize(10)
                 .fontColor(this.subTextColorOn(slot))
-                .maxLines(2)
+                // 2026-12-08：教室固定单行，长教室名（如「大学生活动中心羽毛球馆」）
+                // 不再折成两行把课程块撑歪。上限 120vp 够完整显示长教室名；
+                // 只有更长的内容才省略号，完整名称点卡片进 App 看。
+                .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .constraintSize({ maxWidth: 60 })
+                .constraintSize({ maxWidth: 120 })
             }
           }
           .layoutWeight(1)
